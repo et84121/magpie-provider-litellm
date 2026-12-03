@@ -2,7 +2,7 @@
 
 English: [docs/en/INDEX.md](en/INDEX.md)
 
-本目錄依主題說明 `magpie-provider-litellm` 的設定方式、運作規則、發佈流程與實測狀態。快速安裝與總覽見 [README.zh-TW.md](../README.zh-TW.md)（英文版：[README.md](../README.md)）。
+本目錄依主題說明 `magpie-provider-litellm` 的設定方式、運作規則、發佈流程與實測狀態。快速安裝與總覽見 [README.zh-TW.md](README.zh-TW.md)（英文版：[README.md](../README.md)）。
 
 | 文件 | 涵蓋內容 |
 | --- | --- |

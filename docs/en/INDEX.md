@@ -2,7 +2,7 @@
 
 繁體中文：[docs/INDEX.md](../INDEX.md)
 
-This directory documents configuration, runtime behavior, release workflow, and verification coverage for `magpie-provider-litellm`. For installation and a quick overview, see [README.md](../../README.md) (Traditional Chinese: [README.zh-TW.md](../../README.zh-TW.md)).
+This directory documents configuration, runtime behavior, release workflow, and verification coverage for `magpie-provider-litellm`. For installation and a quick overview, see [README.md](../../README.md) (Traditional Chinese: [README.zh-TW.md](../README.zh-TW.md)).
 
 | Document | Contents |
 | --- | --- |

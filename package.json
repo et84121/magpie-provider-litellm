@@ -1,14 +1,12 @@
 {
   "name": "magpie-provider-litellm",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Native LiteLLM proxy provider plugin for Magpie and OpenCode",
   "type": "module",
   "main": "./src/index.ts",
   "files": [
     "src",
     "README.md",
-    "README.zh-TW.md",
-    "README.zh-CN.md",
     "package.json"
   ],
   "scripts": {
