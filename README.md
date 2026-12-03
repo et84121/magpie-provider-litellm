@@ -147,6 +147,58 @@ CI 使用 Bun 1.4.5（見 `.github/workflows`）。
 
 ---
 
+## 發佈與簽章驗證
+
+發佈只從 GitHub Actions 進行，不在本機執行 `npm publish`：簽章與 provenance 只承認 CI 的 OIDC 身分，本機發佈的產物沒有可驗證的來源。
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Tag 推上去後 `.github/workflows/publish.yml` 依序執行：
+
+1. 呼叫 `ci.yml`（`bun check`、lint、fmt、test），失敗就停。
+2. 檢查 tag 與 `package.json` 版本一致，`npm pack` 產出 tarball。
+3. `actions/attest-build-provenance` 為 tarball 建立 GitHub build provenance（`gh attestation verify` 可驗）。
+4. `npm publish <tarball> --provenance`：npm 以 Sigstore 產生 provenance attestation，記錄 repo、commit、workflow。
+5. 建立 GitHub Release 並附上 tarball。
+6. `verify` job 反向驗證：npm 上有 attestation、`npm audit signatures` 通過、從 npm 抓回的 tarball 與 GitHub attestation 的 digest 一致。
+
+### 第一次發佈（bootstrap）
+
+npm 上還沒有這個套件時，無法在 npmjs.com 先設定 trusted publisher，因此第一次需要短期的 `NPM_TOKEN`：
+
+1. 建 granular access token：只授權 `magpie-provider-litellm`、`read and write`、勾選 bypass 2FA。
+2. 存成 repo secret `NPM_TOKEN`。
+3. 推 tag 發佈。
+
+### 之後（不需要任何長期 token）
+
+1. npmjs.com → 套件 → Settings → Trusted Publisher → GitHub Actions：
+   - Organization or user：`et84121`
+   - Repository：`magpie-provider-litellm`
+   - Workflow filename：`publish.yml`
+   - 勾選 Allow `npm publish`
+2. 刪掉 `NPM_TOKEN` secret。
+3. 套件 Settings → Publishing access 改為「Require two-factor authentication and disallow tokens」。
+
+同一個 workflow 兩階段都適用：沒有 `NPM_TOKEN` 時 npm CLI 自動改用 OIDC。
+
+### 使用者如何驗證
+
+```bash
+# npm 上的 provenance attestation
+npm view magpie-provider-litellm dist.attestations.url
+
+# 安裝後驗證 registry 簽章與 attestation
+npm audit signatures
+
+# GitHub 端的 build attestation（對 Release 附的 tarball）
+gh attestation verify magpie-provider-litellm-0.1.0.tgz --repo et84121/magpie-provider-litellm
+```
+
+---
+
 ## 驗證狀態
 
 只列已實際驗證的項目；其餘以程式碼與單元測試為準，並明確標示。

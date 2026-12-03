@@ -1,0 +1,134 @@
+name: Publish
+
+# Tag-driven release. Nothing is published from a laptop: the tarball comes
+# out of GitHub Actions, is attested by GitHub, and is published with npm's
+# Sigstore provenance, so `dist.attestations` on npm points back at this run.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# The first release needs NPM_TOKEN: npm has no package to bind a trusted
+# publisher to before it exists. Once it is published, add the trusted
+# publisher on npmjs.com and delete the secret; the OIDC path below takes
+# over and no long-lived token is left anywhere.
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: publish-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # npm provenance + trusted publishing
+      attestations: write # the build attestation
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24" # npm 11.6, which speaks trusted publishing
+          package-manager-cache: false
+
+      - name: npm CLI
+        run: |
+          npm --version
+          major=$(npm --version | cut -d. -f1)
+          minor=$(npm --version | cut -d. -f2)
+          if [ "$major" -lt 11 ] || { [ "$major" -eq 11 ] && [ "$minor" -lt 5 ]; }; then
+            echo "::error::trusted publishing needs npm 11.5.1 or later"
+            exit 1
+          fi
+
+      - name: Check the tag against package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - name: Pack
+        run: |
+          mkdir -p dist
+          npm pack --pack-destination dist
+
+      # The attested artifact is the artifact npm gets, byte for byte.
+      - name: Attest the tarball
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tgz
+
+      - name: Publish
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" >> "$HOME/.npmrc"
+          fi
+          npm publish dist/*.tgz --provenance --access public
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/*.tgz
+          if-no-files-found: error
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "$GITHUB_REF_NAME" --generate-notes
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: npm carries the provenance attestation
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for _ in $(seq 1 12); do
+            url=$(npm view "magpie-provider-litellm@$version" dist.attestations.url 2>/dev/null || true)
+            [ -n "$url" ] && break
+            sleep 5
+          done
+          if [ -z "$url" ]; then
+            echo "::error::magpie-provider-litellm@$version has no provenance attestation on npm"
+            exit 1
+          fi
+          echo "provenance: $url"
+
+      - name: Registry signatures and attestations verify
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p "$RUNNER_TEMP/verify"
+          cd "$RUNNER_TEMP/verify"
+          npm init --yes > /dev/null
+          npm install --ignore-scripts "magpie-provider-litellm@$version"
+          npm audit signatures
+
+      - name: The GitHub attestation covers the published tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p "$RUNNER_TEMP/published"
+          npm pack "magpie-provider-litellm@$version" --pack-destination "$RUNNER_TEMP/published"
+          gh attestation verify "$RUNNER_TEMP/published"/*.tgz --repo "$GITHUB_REPOSITORY"
