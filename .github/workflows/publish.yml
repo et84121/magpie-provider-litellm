@@ -1,19 +1,27 @@
 name: Publish
 
-# Tag-driven release. Nothing is published from a laptop: the tarball comes
-# out of GitHub Actions, is attested by GitHub, and is published with npm's
-# Sigstore provenance, so `dist.attestations` on npm points back at this run.
+# A tag publishes; a dispatch re-verifies a version already on npm.
 #
 #   git tag v0.1.0 && git push origin v0.1.0
+#   gh workflow run publish.yml -f version=0.1.0
+#
+# Nothing is published from a laptop: the tarball comes out of GitHub
+# Actions, is attested by GitHub, and is published with npm's Sigstore
+# provenance, so `dist.attestations` on npm points back at this run.
 #
 # The first release needs NPM_TOKEN: npm has no package to bind a trusted
 # publisher to before it exists. Once it is published, add the trusted
-# publisher on npmjs.com and delete the secret; the OIDC path below takes
-# over and no long-lived token is left anywhere.
+# publisher on npmjs.com and delete the secret; the OIDC path takes over
+# and no long-lived token is left anywhere.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to verify on npm, without the leading v
+        required: true
 
 concurrency:
   group: publish-${{ github.ref_name }}
@@ -21,9 +29,11 @@ concurrency:
 
 jobs:
   ci:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
 
   publish:
+    if: github.event_name == 'push'
     needs: ci
     runs-on: ubuntu-latest
     permissions:
@@ -70,6 +80,11 @@ jobs:
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          version=$(node -p "require('./package.json').version")
+          if curl -sf "https://registry.npmjs.org/magpie-provider-litellm/$version" > /dev/null; then
+            echo "magpie-provider-litellm@$version is already on npm; nothing to publish"
+            exit 0
+          fi
           if [ -n "$NPM_TOKEN" ]; then
             echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" >> "$HOME/.npmrc"
           fi
@@ -84,49 +99,61 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "$GITHUB_REF_NAME" --generate-notes
 
   verify:
+    if: always() && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
     needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
       attestations: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Resolve the version
+        id: v
+        run: |
+          version="${{ inputs.version }}"
+          [ -z "$version" ] && version="${{ github.ref_name }}"
+          echo "version=${version#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
 
       - name: npm carries the provenance attestation
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          for _ in $(seq 1 12); do
-            url=$(npm view "magpie-provider-litellm@$version" dist.attestations.url 2>/dev/null || true)
+          url=""
+          for _ in $(seq 1 24); do
+            url=$(curl -sf https://registry.npmjs.org/magpie-provider-litellm |
+              jq -r --arg v "$VERSION" '.versions[$v].dist.attestations.url // ""') || true
             [ -n "$url" ] && break
             sleep 5
           done
           if [ -z "$url" ]; then
-            echo "::error::magpie-provider-litellm@$version has no provenance attestation on npm"
+            echo "::error::magpie-provider-litellm@$VERSION has no provenance attestation on npm"
             exit 1
           fi
           echo "provenance: $url"
 
       - name: Registry signatures and attestations verify
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          version=$(node -p "require('./package.json').version")
           mkdir -p "$RUNNER_TEMP/verify"
           cd "$RUNNER_TEMP/verify"
           npm init --yes > /dev/null
-          npm install --ignore-scripts "magpie-provider-litellm@$version"
+          npm install --ignore-scripts "magpie-provider-litellm@$VERSION"
           npm audit signatures
 
       - name: The GitHub attestation covers the published tarball
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          version=$(node -p "require('./package.json').version")
           mkdir -p "$RUNNER_TEMP/published"
-          npm pack "magpie-provider-litellm@$version" --pack-destination "$RUNNER_TEMP/published"
+          npm pack "magpie-provider-litellm@$VERSION" --pack-destination "$RUNNER_TEMP/published"
           gh attestation verify "$RUNNER_TEMP/published"/*.tgz --repo "$GITHUB_REPOSITORY"
