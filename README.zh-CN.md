@@ -239,7 +239,7 @@ gh attestation verify magpie-provider-litellm-0.1.1.tgz --repo et84121/magpie-pr
 | 项目                                                                | 结果                                                                                                                                                                      |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 本地目录安装（`magpie plugin add <path>`）                          | 通过                                                                                                                                                                      |
-| npm tarball 安装（`npm pack` 解开后加载，只含 `files` 列出的文件）  | 通过；`zod@4.6.7` 由 Bun 安装后可加载，provider `litellm` 与 3 个默认模型正常                                                                                             |
+| npm tarball 安装（`npm pack` 解开后加载，只含 `files` 列出的文件）  | 通过；`zod@4.6.7` 由 Bun 安装后可加载，provider `litellm` 正常加载 |
 | GitHub 来源安装（`github:et84121/magpie-provider-litellm`）         | 通过；`zod@4.6.7` 一并安装并可加载                                                                                                                                        |
 | 模型发现（`/model/info`）；embedding 行被跳过                       | 通过                                                                                                                                                                      |
 | Anthropic 协议（`/v1/messages`，含流式）经 Magpie CLI               | 通过；wire model 为 `model_name`，带 `x-api-key`、`anthropic-version: 2023-06-01`、`x-litellm-source: magpie`                                                             |
@@ -257,7 +257,8 @@ gh attestation verify magpie-provider-litellm-0.1.1.tgz --repo et84121/magpie-pr
 ### 未验证或仅由单元测试覆盖
 
 - **OpenCode 实际运行环境**：本机未安装 OpenCode，未测试。
-- **npm 安装**（`magpie plugin add magpie-provider-litellm`）：已于 0.1.1 实测，provider `litellm` 与 3 个默认模型正常。
+- **npm 安装**（`magpie plugin add magpie-provider-litellm`）：已于 0.1.1 实测，provider `litellm` 正常加载。
+- **新账号一开始的模型列表**：插件不声明任何默认模型，新登录在发现成功前就是 0 个模型，由 `tests/plugin.test.ts` 覆盖。
 - **`x-litellm-session-id` 端到端**：Magpie CLI 的 `provider test` 不会带入 `sessionID`，未经 Magpie gateway 验证；由 `tests/plugin.test.ts` 覆盖 Hook 本身。
 - **`LITELLM_BASE_URL` 与复合 key 格式**：由代码与单元测试覆盖，未在 Magpie 中实际验证。
 - **401 判定规则调整（`auth_error` 不再单独判定 expired、新增 `blocked` 字样）**：上表的 wire 测试早于此调整，新规则只由 `tests/sign-in.test.ts` 与 `tests/fetch-interceptor.test.ts` 覆盖。

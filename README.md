@@ -238,9 +238,9 @@ Environment:
 | Item | Result |
 | --- | --- |
 | Install from a local folder (`magpie plugin add <path>`) | Passed |
-| Install from the npm tarball (unpacked `npm pack`, only the files `files` lists) | Passed; Bun installed `zod@4.6.7`, and provider `litellm` with its 3 default models loads |
+| Install from the npm tarball (unpacked `npm pack`, only the files `files` lists) | Passed; Bun installed `zod@4.6.7`, and provider `litellm` loads |
 | Install from GitHub (`github:et84121/magpie-provider-litellm`) | Passed; `zod@4.6.7` installed alongside |
-| Install from npm (`magpie plugin add magpie-provider-litellm`) | Passed on 0.1.1; provider `litellm` with its 3 default models |
+| Install from npm (`magpie plugin add magpie-provider-litellm`) | Passed on 0.1.1; provider `litellm` loads |
 | Model discovery (`/model/info`); embedding rows dropped | Passed |
 | Anthropic (`/v1/messages`, streamed) through the magpie CLI | Passed; the wire model is `model_name`, with `x-api-key`, `anthropic-version: 2023-06-01` and `x-litellm-source: magpie` |
 | OpenAI-compatible (`/v1/chat/completions`, streamed) through the magpie CLI | Passed |
@@ -257,6 +257,7 @@ The 401 and 429 rows come from wire tests that call the plugin loader directly; 
 ### Unverified, or covered by unit tests only
 
 - **Running under OpenCode**: OpenCode is not installed here, so it was not tested.
+- **The model list a fresh account starts with**: the plugin declares no default model, so a new sign-in has none until discovery succeeds. Covered by `tests/plugin.test.ts`.
 - **`x-litellm-session-id` end to end**: `magpie provider test` does not pass a `sessionID`, so it never reached magpie's gateway; the hook itself is covered by `tests/plugin.test.ts`.
 - **`LITELLM_BASE_URL` and the compound key format**: covered by the code and unit tests, not driven through magpie.
 - **The 401 rules after they changed** (`auth_error` no longer deciding `expired` alone, `blocked` added): the wire tests above predate the change and only `tests/sign-in.test.ts` and `tests/fetch-interceptor.test.ts` cover the new rules.
