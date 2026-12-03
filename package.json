@@ -6,7 +6,7 @@
   "main": "./src/index.ts",
   "files": [
     "src",
-    "README.md",
+    "README.zh-TW.md",
     "package.json"
   ],
   "scripts": {
