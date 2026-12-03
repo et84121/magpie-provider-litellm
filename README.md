@@ -172,9 +172,11 @@ Tag 推上去後 `.github/workflows/publish.yml` 依序執行：
 
 npm 上還沒有這個套件時，無法在 npmjs.com 先設定 trusted publisher，因此第一次需要短期的 `NPM_TOKEN`：
 
-1. 建 granular access token：只授權 `magpie-provider-litellm`、`read and write`、勾選 bypass 2FA。
+1. 建 token。套件還不存在，granular token 沒辦法預先指定它，所以 Packages 選 All packages、權限 Read and write，**必須勾選 bypass 2FA**（等同 Classic 的 Automation token）。沒勾的話 CI 會停在 `EOTP`。
 2. 存成 repo secret `NPM_TOKEN`。
 3. 推 tag 發佈。
+
+> npm 已宣布 2027 年 1 月起，bypass 2FA token 不能再直接 publish，只能 stage 後由 maintainer 用 2FA 核准（[公告](https://github.blog/changelog/2026-07-31-restricting-npm-bypass-2fa-granular-access-tokens/)）。那之後 bootstrap 要改走 staged publishing，或先在有 2FA 的環境做一次首次發佈。
 
 ### 之後（不需要任何長期 token）
 
