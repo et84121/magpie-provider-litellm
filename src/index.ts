@@ -8,6 +8,7 @@ import { copyHeadersWithoutStaleBody, readBoundedText } from "./bounded-body.js"
 import { queryLiteLLMBudget } from "./budget.js";
 import { discoverModels } from "./discovery.js";
 import { loadCatalog } from "./limits.js";
+import { localeFromMagpie } from "./locale.js";
 import { getApiBase, getManagementBase, resolveConnection } from "./protocol.js";
 import { enrichRateLimitResponse } from "./rate-limit.js";
 import { classifyUnauthorized, SIGN_IN_HEADER, signInStateFor } from "./sign-in.js";
@@ -142,13 +143,21 @@ export const LitellmPlugin = async () => ({
 
     /**
      * Magpie 專屬用量與預算監控（支援 Key -> User 多層級探索與進度視窗）
+    /**
+     * Magpie 專屬用量與預算監控（支援 Key -> User 多層級探索與進度視窗）
+     * 第三個參數是 Magpie 未來可能傳入的 locale 線索；目前不傳，此時由 MAGPIE_LANG／LANG 決定（見 locale.ts）
      */
-    async usage(getAuth: () => Promise<MagpieStoredAuth | undefined>): Promise<MagpieUsageResponse> {
+    async usage(
+      getAuth: () => Promise<MagpieStoredAuth | undefined>,
+      provider?: unknown,
+      magpie?: unknown,
+    ): Promise<MagpieUsageResponse> {
       const auth = await getAuth();
       if (!auth?.key) return { windows: [] };
 
       const { baseURL, apiKey } = resolveConnection(auth);
-      return queryLiteLLMBudget(baseURL, apiKey, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+      const magpieLocale = localeFromMagpie(magpie) ?? localeFromMagpie(provider);
+      return queryLiteLLMBudget(baseURL, apiKey, AbortSignal.timeout(REQUEST_TIMEOUT_MS), { magpieLocale });
     },
   },
 
