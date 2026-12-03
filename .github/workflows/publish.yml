@@ -127,7 +127,7 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           url=""
-          for _ in $(seq 1 24); do
+          for _ in $(seq 1 72); do
             url=$(curl -sf https://registry.npmjs.org/magpie-provider-litellm |
               jq -r --arg v "$VERSION" '.versions[$v].dist.attestations.url // ""') || true
             [ -n "$url" ] && break
