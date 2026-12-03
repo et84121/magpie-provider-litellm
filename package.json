@@ -6,6 +6,7 @@
   "main": "./src/index.ts",
   "files": [
     "src",
+    "README.md",
     "README.zh-TW.md",
     "README.zh-CN.md",
     "package.json"
