@@ -71,16 +71,20 @@ Magpie 原生 LiteLLM Proxy Provider 外掛。
 Magpie 的外掛執行環境為 Bun（實測版本 1.4.2，由 Magpie 自行下載）。
 
 ```bash
-# 方式 A：本地目錄（開發／除錯）
-magpie plugin add /path/to/magpie-provider-litellm
+# 方式 A：npm（首次發佈後可用）
+magpie plugin add magpie-provider-litellm
 
-# 方式 B：Git 來源（會自動安裝 zod 執行期依賴）
-magpie plugin add git+file:///path/to/magpie-provider-litellm.git   # 本地 git 來源
-# magpie plugin add github:et84121/magpie-provider-litellm          # 尚未驗證，見下方「未驗證項目」
+# 方式 B：GitHub 來源
+magpie plugin add github:et84121/magpie-provider-litellm
+
+# 方式 C：本地目錄（開發／除錯）
+magpie plugin add /path/to/magpie-provider-litellm
 
 # 檢視安裝狀態
 magpie plugin
 ```
+
+Git 與 npm 安裝都會一併安裝執行期依賴 `zod`。
 
 ---
 
@@ -214,7 +218,8 @@ gh attestation verify magpie-provider-litellm-0.1.0.tgz --repo et84121/magpie-pr
 | 項目                                                                | 結果                                                                                                                                                                        |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 本地目錄安裝（`magpie plugin add <path>`）                          | 通過                                                                                                                                                                        |
-| Git 來源安裝（`git+file://` 本地 bare repo，未推送分支）            | 通過；`zod@4.6.7` 安裝至 plugins 目錄並可載入                                                                                                                               |
+| npm tarball 安裝（`npm pack` 解開後載入，只含 `files` 列出的檔案）  | 通過；`zod@4.6.7` 由 Bun 安裝後可載入，provider `litellm` 與 3 個預設模型正常                                                                                               |
+| GitHub 來源安裝（`github:et84121/magpie-provider-litellm`）         | 通過；`zod@4.6.7` 一併安裝並可載入                                                                                                                                         |
 | 模型探索（`/model/info`）；embedding 列被略過                       | 通過                                                                                                                                                                        |
 | Anthropic 協定（`/v1/messages`，含串流）經 Magpie CLI               | 通過；wire model 為 `model_name`，帶 `x-api-key`、`anthropic-version: 2023-06-01`、`x-litellm-source: magpie`                                                               |
 | OpenAI 相容協定（`/v1/chat/completions`，含串流）經 Magpie CLI      | 通過                                                                                                                                                                        |
@@ -231,7 +236,7 @@ gh attestation verify magpie-provider-litellm-0.1.0.tgz --repo et84121/magpie-pr
 ### 未驗證或僅由單元測試涵蓋
 
 - **OpenCode 實際執行環境**：本機未安裝 OpenCode，未測試。
-- **GitHub 遠端安裝**（`github:et84121/magpie-provider-litellm`）：尚未推送，未測試。
+- **npm 安裝**（`magpie plugin add magpie-provider-litellm`）：套件尚未發佈至 npm，未測試；tarball 內容已以 `npm pack` 驗證可載入。
 - **`x-litellm-session-id` 端到端**：Magpie CLI 的 `provider test` 不會帶入 `sessionID`，未經 Magpie gateway 驗證；由 `tests/plugin.test.ts` 涵蓋 Hook 本身。
 - **`LITELLM_BASE_URL` 與複合 key 格式**：由程式碼與單元測試涵蓋，未在 Magpie 中實際操作。
 - **401 判定規則調整（`auth_error` 不再單獨判定 expired、新增 `blocked` 字樣）**：上表的 wire 測試早於此調整，新規則只由 `tests/sign-in.test.ts` 與 `tests/fetch-interceptor.test.ts` 涵蓋。
