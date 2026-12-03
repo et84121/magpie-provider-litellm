@@ -21,6 +21,14 @@
     "litellm"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/et84121/magpie-provider-litellm.git"
+  },
+  "homepage": "https://github.com/et84121/magpie-provider-litellm#readme",
+  "bugs": {
+    "url": "https://github.com/et84121/magpie-provider-litellm/issues"
+  },
   "magpie": {
     "name": "LiteLLM",
     "summary": {
