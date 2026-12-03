@@ -4,7 +4,16 @@
 
 import { describe, expect, it } from "bun:test";
 import { LitellmPlugin, PROVIDER_ID } from "../src/index.js";
+import { DEFAULT_BASE_URL } from "../src/protocol.js";
 import { ModelProtocolPackage } from "../src/types.js";
+
+/** 取出 baseURL 這個 prompt 的驗證函式，與 Magpie 登入流程呼叫的是同一個 */
+async function baseURLValidate(): Promise<(value: string) => string | undefined> {
+  const plugin = await LitellmPlugin();
+  const prompt = plugin.auth.methods[0].prompts.find((p) => p.key === "baseURL");
+  if (!prompt?.validate) throw new Error("baseURL prompt has no validate");
+  return prompt.validate;
+}
 
 describe("LitellmPlugin / config", () => {
   it("宣告 Provider 但不宣告任何預設模型：未登入時就是 0 個模型", async () => {
@@ -122,6 +131,60 @@ describe("LitellmPlugin / provider.models 拒絕失效的 key", () => {
       await expect(call).rejects.toMatchObject({ signIn: "expired" });
     } finally {
       server.stop(true);
+    }
+  });
+});
+
+describe("LitellmPlugin / baseURL 驗證", () => {
+  it("留空仍允許送出，但提示會指向本機預設位址", async () => {
+    const validate = await baseURLValidate();
+    const message = validate("");
+
+    expect(message).toContain(DEFAULT_BASE_URL);
+    expect(message).toContain("on this machine");
+    // 提示不應擋掉留空：既有使用者依賴留空使用預設值
+    expect(message).not.toMatch(/invalid|enter a valid/i);
+    expect(validate("   ")).toBe(message);
+  });
+
+  it.each([["http://litellm.example.com"], ["http://litellm.internal:4000"], ["http://192.168.1.20:4000"]])(
+    "遠端主機搭配 http 時警告明文傳輸：%s",
+    async (value) => {
+      const message = (await baseURLValidate())(value);
+
+      expect(message).toContain("unencrypted");
+      expect(message).toContain("https://");
+    },
+  );
+
+  it.each([
+    ["http://127.0.0.1:4000"],
+    ["http://localhost:4000"],
+    ["http://LOCALHOST:4000"],
+    ["http://0.0.0.0:4000"],
+    ["http://[::1]:4000"],
+  ])("loopback 主機搭配 http 不誤報：%s", async (value) => {
+    expect((await baseURLValidate())(value)).toBeUndefined();
+  });
+
+  it.each([[`${DEFAULT_BASE_URL}/v1`], ["https://litellm.internal.example.com"], ["https://litellm.example.com/v1"]])(
+    "https 遠端與帶 /v1 的位址不警告：%s",
+    async (value) => {
+      expect((await baseURLValidate())(value)).toBeUndefined();
+    },
+  );
+
+  it.each([["not a url"], ["litellm.example.com"], ["ftp://example.com"]])(
+    "無法解析或非 http(s) 的位址要求重填：%s",
+    async (value) => {
+      expect((await baseURLValidate())(value)).toContain("URL");
+    },
+  );
+
+  it("驗證訊息一律用英文", async () => {
+    const validate = await baseURLValidate();
+    for (const value of ["", "not a url", "ftp://example.com", "http://litellm.example.com"]) {
+      expect(validate(value)).not.toMatch(/[\u3000-\u9fff]/);
     }
   });
 });

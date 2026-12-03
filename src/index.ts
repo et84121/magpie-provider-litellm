@@ -9,13 +9,59 @@ import { queryLiteLLMBudget } from "./budget.js";
 import { discoverModels } from "./discovery.js";
 import { loadCatalog } from "./limits.js";
 import { localeFromMagpie } from "./locale.js";
-import { getApiBase, getManagementBase, resolveConnection } from "./protocol.js";
+import { DEFAULT_BASE_URL, getApiBase, getManagementBase, resolveConnection } from "./protocol.js";
 import { enrichRateLimitResponse } from "./rate-limit.js";
 import { classifyUnauthorized, SIGN_IN_HEADER, signInStateFor } from "./sign-in.js";
 import { type MagpieStoredAuth, type MagpieUsageResponse, ModelProtocolPackage, REQUEST_TIMEOUT_MS } from "./types.js";
 
 export const PROVIDER_ID = "litellm";
 const CATALOG_CACHE_PATH = `${process.env.HOME ?? "."}/.cache/magpie-provider-litellm/models-dev.json`;
+
+/** 不必擔心明文傳輸的主機名稱：走 loopback，流量不離開本機 */
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "::ffff:127.0.0.1"]);
+
+/** 允許傳入的 scheme：LiteLLM 端點只會被當成 http(s) 端點呼叫 */
+const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
+
+/**
+ * 判斷主機位址是否走本機迴路（流量不離開這台機器）。
+ * URL 的 hostname 對 IPv6 會保留方括號，這裡一併去掉。
+ * @private
+ */
+function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTNAMES.has(hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase());
+}
+
+/**
+ * 驗證登入時填寫的 Base URL。
+ * 留空仍允許（沿用本機預設值），但會回傳提示，讓使用者知道實際會連到哪裡。
+ * 非 loopback 主機搭配 http: 時回傳警告：API key 會以明文傳輸。
+ * 回傳 undefined 代表通過且無提醒。
+ * @private
+ */
+function validateBaseURL(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return `Left empty, this connects to ${DEFAULT_BASE_URL} on this machine. Enter a URL if your LiteLLM proxy is hosted elsewhere.`;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return `Enter a valid URL, for example ${DEFAULT_BASE_URL}`;
+  }
+
+  if (!ALLOWED_SCHEMES.has(url.protocol)) {
+    return `Enter an http:// or https:// URL, for example ${DEFAULT_BASE_URL}`;
+  }
+
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+    return `Warning: plain http:// to a remote host sends your API key unencrypted. Use https:// for ${url.hostname}.`;
+  }
+
+  return undefined;
+}
 
 /**
  * 取出請求的 URL 字串，支援 Request、URL 與字串三種輸入
@@ -88,16 +134,8 @@ export const LitellmPlugin = async () => ({
             type: "text",
             key: "baseURL",
             message: "LiteLLM Base URL",
-            placeholder: "http://127.0.0.1:4000",
-            validate: (v: string) => {
-              if (!v || !v.trim()) return undefined; // 允許留空使用預設值
-              try {
-                new URL(v.trim());
-                return undefined;
-              } catch {
-                return "請輸入有效的 URL，例如 http://127.0.0.1:4000";
-              }
-            },
+            placeholder: DEFAULT_BASE_URL,
+            validate: validateBaseURL,
           },
         ],
         // 不宣告 authorize 函式：
