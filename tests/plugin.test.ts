@@ -165,3 +165,56 @@ describe("LitellmPlugin / chat.headers", () => {
     expect(output.headers["x-litellm-session-id"]).toBe("sess-abc-123");
   });
 });
+
+describe("LitellmPlugin / usage 的語系", () => {
+  /** 只回一份 key/info，足以上色一個視窗 */
+  function mockBudget() {
+    globalThis.fetch = (async (input: any) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/key/info")
+        return new Response(
+          JSON.stringify({ info: { spend: 2, max_budget: 10, budget_duration: "7d", user_id: null, team_id: null } }),
+          { status: 200 },
+        );
+      return new Response("Not found", { status: 404 });
+    }) as any;
+  }
+
+  const auth = () => Promise.resolve({ type: "api", key: "sk-test", metadata: { baseURL: "http://localhost:4000" } });
+
+  it("Magpie 傳入 locale 時採用它（未來的 API 也接得上）", async () => {
+    const originalFetch = globalThis.fetch;
+    const saved = { ...process.env };
+    try {
+      mockBudget();
+      process.env.LANG = "en_US.UTF-8";
+      const plugin = await LitellmPlugin();
+
+      const usage = await plugin.auth.usage(auth, undefined, { locale: "zh-CN" });
+      expect(usage.windows[0].name).toBe("Key · 每周");
+      expect(usage.balance).toBe("$8.00（Key · 每周）");
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
+  });
+
+  it("Magpie 沒傳 locale 時，跟著環境變數", async () => {
+    const originalFetch = globalThis.fetch;
+    const saved = { ...process.env };
+    try {
+      mockBudget();
+      process.env.MAGPIE_LANG = "zh-TW";
+      const plugin = await LitellmPlugin();
+
+      const usage = await plugin.auth.usage(auth);
+      expect(usage.windows[0].name).toBe("Key · 每週");
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete process.env.MAGPIE_LANG;
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
+  });
+});

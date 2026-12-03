@@ -24,7 +24,9 @@
  */
 
 import { z } from "zod";
+import { annotate, strings } from "./budget-strings.js";
 import { isRecord } from "./json.js";
+import { resolveLocale } from "./locale.js";
 import { getManagementBase } from "./protocol.js";
 import type { MagpieUsageResponse, MagpieUsageWindow } from "./types.js";
 
@@ -154,31 +156,33 @@ export function parseDurationToSeconds(duration?: string | null): number | undef
 }
 
 /**
- * 將 LiteLLM 的 budget_duration / time_period 轉為英文週期名稱
- * 例："1h" -> Hourly、"24h" / "1d" -> Daily、"7d" / "1w" -> Weekly、"30d" / "1mo" -> Monthly、"12mo" -> Yearly
+ * 將 LiteLLM 的 budget_duration / time_period 轉為週期名稱
+ * 例："1h" -> Hourly / 每小時、"24h" / "1d" -> Daily、"7d" / "1w" -> Weekly、
+ * "30d" / "1mo" -> Monthly、"12mo" -> Yearly
  */
-export function formatPeriod(duration?: string | null): string {
+export function formatPeriod(duration?: string | null, locale?: string): string {
   if (!duration) return "";
   const trimmed = duration.trim();
+  const text = strings(locale);
 
   const months = trimmed.match(/^(\d+)mo$/i);
   if (months) {
     const n = Number(months[1]);
-    if (n === 1) return "Monthly";
-    if (n === 12) return "Yearly";
-    return `Every ${n} months`;
+    if (n === 1) return text.monthly;
+    if (n === 12) return text.yearly;
+    return text.months(n);
   }
 
   const named: Record<number, string> = {
-    3600: "Hourly",
-    86400: "Daily",
-    604800: "Weekly",
-    2592000: "Monthly",
-    31536000: "Yearly",
+    3600: text.hourly,
+    86400: text.daily,
+    604800: text.weekly,
+    2592000: text.monthly,
+    31536000: text.yearly,
   };
   const seconds = parseDurationToSeconds(trimmed);
   if (seconds !== undefined && named[seconds]) return named[seconds];
-  return `Every ${trimmed}`;
+  return text.every(trimmed);
 }
 
 /**
@@ -276,7 +280,9 @@ function capPart(
   resetAt: string | undefined,
   duration: string | null | undefined,
   enforced: boolean,
+  locale: string,
 ): Part {
+  const text = strings(locale);
   const window: MagpieUsageWindow = {
     name,
     amount: round2(spend),
@@ -287,7 +293,8 @@ function capPart(
     span: parseDurationToSeconds(duration),
   };
   if (!enforced) {
-    return { window: { ...window, name: `${name} (not counted for team keys)`, aside: true }, rank: 1, pct: 0 };
+    const noted = annotate(locale, name, text.notCountedForTeamKeys);
+    return { window: { ...window, name: noted, aside: true }, rank: 1, pct: 0 };
   }
   const pct = max > 0 ? Math.round((spend / max) * 100) : 100;
   return {
@@ -302,12 +309,19 @@ function capPart(
  * 有上限但用量讀不到：照實標示上限，不假設為 0，剩餘額度以上限為上界
  * @private
  */
-function unknownUsagePart(name: string, max: number, duration: string | null | undefined, enforced: boolean): Part {
+function unknownUsagePart(
+  name: string,
+  max: number,
+  duration: string | null | undefined,
+  enforced: boolean,
+  locale: string,
+): Part {
+  const text = strings(locale);
   const window: MagpieUsageWindow = {
-    name: enforced ? name : `${name} (not counted for team keys)`,
+    name: enforced ? name : annotate(locale, name, text.notCountedForTeamKeys),
     limit: round2(max),
     unit: "USD",
-    display: `$${max.toFixed(2)} limit (usage unavailable)`,
+    display: text.limitUsageUnavailable(`$${max.toFixed(2)}`),
     span: parseDurationToSeconds(duration),
   };
   if (!enforced) return { window: { ...window, aside: true }, rank: 1, pct: 0 };
@@ -320,9 +334,12 @@ function unknownUsagePart(name: string, max: number, duration: string | null | u
  * 有設 budget_duration 時標示週期（"Weekly spend"），無週期才標總花費（"total spend"）
  * @private
  */
-function spendPart(scope: Scope): Part {
-  const name = scope.duration ? `${scope.level} · ${formatPeriod(scope.duration)} spend` : `${scope.level} total spend`;
-  const display = scope.spend === undefined ? "Usage unavailable" : `$${scope.spend.toFixed(2)}`;
+function spendPart(scope: Scope, locale: string): Part {
+  const text = strings(locale);
+  const name = scope.duration
+    ? `${scope.level} · ${text.periodSpend(formatPeriod(scope.duration, locale))}`
+    : `${scope.level} ${text.totalSpend}`;
+  const display = scope.spend === undefined ? text.usageUnavailable : `$${scope.spend.toFixed(2)}`;
   return { window: { name, display, aside: true }, rank: 2, pct: 0 };
 }
 
@@ -331,20 +348,22 @@ function spendPart(scope: Scope): Part {
  * 沒有即時用量可比對，所以不給 amount、limit、used、resetsAt，也不進入剩餘額度計算。
  * @private
  */
-function tpmParts(name: string, tpm: unknown): Part[] {
+function tpmParts(name: string, tpm: unknown, locale: string): Part[] {
   const parsed = z.number().nullish().safeParse(tpm);
   const limit = parsed.success ? positive(parsed.data) : null;
   if (limit === null || !Number.isSafeInteger(limit)) return [];
-  return [{ window: { name, display: `${limit.toLocaleString("en-US")} tokens/min`, aside: true }, rank: 2, pct: 0 }];
+  const display = strings(locale).tokensPerMinute(limit.toLocaleString("en-US"));
+  return [{ window: { name, display, aside: true }, rank: 2, pct: 0 }];
 }
 
 /**
  * 讀取失敗的層：列出提醒，不計入剩餘額度
  * @private
  */
-function failedLayerPart(level: string): Part {
+function failedLayerPart(level: string, locale: string): Part {
+  const text = strings(locale);
   return {
-    window: { name: `${level} (read failed)`, display: "Read failed, not counted toward remaining budget" },
+    window: { name: annotate(locale, level, text.readFailed), display: text.readFailedDetail },
     rank: 1,
     pct: 0,
   };
@@ -354,11 +373,12 @@ function failedLayerPart(level: string): Part {
  * 層內部分條目無法解析：其餘條目照常顯示，但剩餘額度視為不確定
  * @private
  */
-function partialFailurePart(level: Level): Part {
+function partialFailurePart(level: Level, locale: string): Part {
+  const text = strings(locale);
   return {
     window: {
-      name: `${level} (partly read failed)`,
-      display: "Some budget windows are malformed and not counted toward remaining budget",
+      name: annotate(locale, level, text.partlyReadFailed),
+      display: text.partlyReadFailedDetail,
     },
     rank: 1,
     pct: 0,
@@ -369,36 +389,37 @@ function partialFailurePart(level: Level): Part {
  * 一層預算展開為視窗：主上限、每個有效的 budget_limits 視窗各一條；無上限則只列花費資訊
  * @private
  */
-function scopeParts(scope: Scope): Part[] {
+function scopeParts(scope: Scope, locale: string): Part[] {
+  const text = strings(locale);
   const parts: Part[] = [];
 
   if (scope.max !== null) {
-    const name = `${scope.level} · ${formatPeriod(scope.duration) || "Limit"}`;
+    const name = `${scope.level} · ${formatPeriod(scope.duration, locale) || text.limit}`;
     parts.push(
       scope.spend === undefined
-        ? unknownUsagePart(name, scope.max, scope.duration, scope.enforced)
-        : capPart(name, scope.spend, scope.max, scope.resetAt, scope.duration, scope.enforced),
+        ? unknownUsagePart(name, scope.max, scope.duration, scope.enforced, locale)
+        : capPart(name, scope.spend, scope.max, scope.resetAt, scope.duration, scope.enforced, locale),
     );
   }
 
   for (const entry of scope.limits) {
     if (entry.max_budget === null) continue;
-    const name = `${scope.level} · ${formatPeriod(entry.budget_duration)}`;
+    const name = `${scope.level} · ${formatPeriod(entry.budget_duration, locale)}`;
     const used = scope.limitUsage[entry.budget_duration];
     parts.push(
       used === undefined
-        ? unknownUsagePart(name, entry.max_budget, entry.budget_duration, scope.enforced)
-        : capPart(name, used, entry.max_budget, toIso(entry.reset_at), entry.budget_duration, scope.enforced),
+        ? unknownUsagePart(name, entry.max_budget, entry.budget_duration, scope.enforced, locale)
+        : capPart(name, used, entry.max_budget, toIso(entry.reset_at), entry.budget_duration, scope.enforced, locale),
     );
   }
 
   if (parts.length === 0) {
-    if (scope.spend === undefined || scope.spend > 0) parts.push(spendPart(scope));
+    if (scope.spend === undefined || scope.spend > 0) parts.push(spendPart(scope, locale));
     return parts;
   }
   // 只有多視窗（沒有主 max_budget）時，Key 總花費才沒有在主上限列呈現，另外補一列資訊
   if (scope.level === "Key" && scope.max === null && (scope.spend === undefined || scope.spend > 0)) {
-    parts.push(spendPart(scope));
+    parts.push(spendPart(scope, locale));
   }
   return parts;
 }
@@ -407,9 +428,9 @@ function scopeParts(scope: Scope): Part[] {
  * 會影響剩餘額度判斷的層內部失敗（只針對會擋請求的層）
  * @private
  */
-function scopeFailures(scope: Scope): Part[] {
+function scopeFailures(scope: Scope, locale: string): Part[] {
   if (!scope.enforced || scope.invalidLimits === 0) return [];
-  return [partialFailurePart(scope.level)];
+  return [partialFailurePart(scope.level, locale)];
 }
 
 /**
@@ -485,20 +506,22 @@ function findMembership(memberships: unknown, userId: string): { ok: true; row?:
  * 各層的 per-model 預算合併為一條字串摘要（不展開成多條視窗）。團隊金鑰下不計的層不列入
  * @private
  */
-function modelSummaryWindow(scopes: Scope[]): MagpieUsageWindow | undefined {
+function modelSummaryWindow(scopes: Scope[], locale: string): MagpieUsageWindow | undefined {
+  const text = strings(locale);
   const parts: string[] = [];
   for (const scope of scopes) {
     if (!scope.enforced) continue;
     for (const model of scope.models) {
-      const spent = model.spent === undefined ? "usage unavailable" : `$${model.spent.toFixed(2)} used`;
-      parts.push(
-        `${scope.level} · ${model.model} $${model.limit.toFixed(2)}${model.period ? ` ${formatPeriod(model.period)}` : ""} (${spent})`,
-      );
+      const spent =
+        model.spent === undefined ? text.modelUsageUnavailable : text.modelUsed(`$${model.spent.toFixed(2)}`);
+      const period = model.period ? ` ${formatPeriod(model.period, locale)}` : "";
+      const entry = `${scope.level} · ${model.model} $${model.limit.toFixed(2)}${period}`;
+      parts.push(annotate(locale, entry, spent));
     }
-    if (scope.invalidModels > 0) parts.push(`${scope.level} · some model limits are malformed and were skipped`);
+    if (scope.invalidModels > 0) parts.push(text.modelLimitsMalformed(scope.level));
   }
   if (parts.length === 0) return undefined;
-  return { name: "Model limits", display: parts.join("; ") };
+  return { name: text.modelLimits, display: parts.join(text.separators.item) };
 }
 
 /**
@@ -507,18 +530,20 @@ function modelSummaryWindow(scopes: Scope[]): MagpieUsageWindow | undefined {
  * 沒有任何可用上限時，若有層讀取失敗則回報未知，不以花費總額暗示無限制。
  * @private
  */
-function pickBalance(parts: Part[], keySpend: number | undefined, layerFailed: boolean): string {
+function pickBalance(parts: Part[], keySpend: number | undefined, layerFailed: boolean, locale: string): string {
+  const text = strings(locale);
   const caps = parts.flatMap((p) => (p.cap ? [p.cap] : []));
   if (caps.length === 0) {
-    if (layerFailed) return "Remaining budget unknown (part of the budget could not be read)";
-    return keySpend === undefined ? "Usage unavailable" : `$${keySpend.toFixed(2)} spent`;
+    if (layerFailed) return text.remainingUnknown;
+    return keySpend === undefined ? text.usageUnavailable : text.spent(`$${keySpend.toFixed(2)}`);
   }
 
   const bound = (cap: Cap) => cap.remaining ?? cap.limit;
   const tightest = caps.reduce((a, b) => (bound(b) < bound(a) ? b : a));
   const uncertain = layerFailed || caps.some((cap) => cap.remaining === undefined);
-  const label = tightest.remaining === undefined ? `${tightest.name}, usage unavailable` : tightest.name;
-  return `${uncertain ? "up to " : ""}$${bound(tightest).toFixed(2)} (${label})`;
+  const label = tightest.remaining === undefined ? text.balanceUsageUnavailable(tightest.name) : tightest.name;
+  const amount = `$${bound(tightest).toFixed(2)}`;
+  return uncertain ? text.upTo(amount, label) : text.balance(amount, label);
 }
 
 /**
@@ -546,15 +571,25 @@ async function getJson(url: string, headers: Record<string, string>, signal?: Ab
 /**
  * 查詢 LiteLLM 的多層級預算並轉換為 Magpie Usage 格式
  * 層級：Key（含多視窗與 per-model）、User（團隊金鑰下只顯示）、Team（僅團隊金鑰）、Team member（有效成員預算時）
+ *
+ * 字串語言由 `resolveLocale` 決定：Magpie 傳進來的 locale 優先，其次 `MAGPIE_LANG`，再其次 POSIX 的
+ * `LC_ALL`／`LC_MESSAGES`／`LANG`，都没有则英文。呼叫端可用 `locale` 明示覆寫。
+ *
  * @example
  * const usage = await queryLiteLLMBudget("http://localhost:4000", apiKey);
  * usage.balance; // "$61.92 (Key · Weekly)" 或 "up to $61.92 (Key · Weekly)"
+ *
+ * const zh = await queryLiteLLMBudget("http://localhost:4000", apiKey, undefined, { locale: "zh-CN" });
+ * zh.balance; // "$61.92（Key · 每周）"
  */
 export async function queryLiteLLMBudget(
   rawBaseUrl: string,
   apiKey: string,
   signal?: AbortSignal,
+  options: { locale?: string; magpieLocale?: unknown } = {},
 ): Promise<MagpieUsageResponse> {
+  const locale = options.locale ?? resolveLocale({ magpie: options.magpieLocale });
+  const text = strings(locale);
   const rootUrl = getManagementBase(rawBaseUrl);
   const headers = { Authorization: `Bearer ${apiKey}` };
 
@@ -564,7 +599,7 @@ export async function queryLiteLLMBudget(
       plan: "LiteLLM Proxy",
       user: "LiteLLM User",
       windows: [],
-      error: "Could not read the LiteLLM key info",
+      error: text.keyInfoError,
     };
   }
   const info = keyParsed.data.info;
@@ -579,7 +614,7 @@ export async function queryLiteLLMBudget(
   ]);
 
   const scopes: Scope[] = [toScope("Key", info, info.spend ?? undefined, true)];
-  const failures: Part[] = [...scopeFailures(scopes[0])];
+  const failures: Part[] = [...scopeFailures(scopes[0], locale)];
 
   if (userId) {
     const userParsed = UserInfoResponseSchema.safeParse(userBody);
@@ -591,10 +626,10 @@ export async function queryLiteLLMBudget(
         !isTeamKey,
       );
       scopes.push(scope);
-      failures.push(...scopeFailures(scope));
+      failures.push(...scopeFailures(scope, locale));
     } else if (!isTeamKey) {
       // 團隊金鑰的 User 層不計入剩餘額度，讀取失敗不影響結果
-      failures.push(failedLayerPart("User"));
+      failures.push(failedLayerPart("User", locale));
     }
   }
 
@@ -604,7 +639,7 @@ export async function queryLiteLLMBudget(
     const teamInfo = teamInfoParsed.data;
     const teamScope = toScope("Team", teamInfo, teamInfo.spend ?? undefined, true);
     scopes.push(teamScope);
-    failures.push(...scopeFailures(teamScope));
+    failures.push(...scopeFailures(teamScope, locale));
 
     if (userId) {
       const membership = findMembership(teamParsed.data.team_memberships, userId);
@@ -616,32 +651,32 @@ export async function queryLiteLLMBudget(
         if (block) {
           const memberScope = toScope("Team member", block, membership.row?.spend ?? undefined, true);
           scopes.push(memberScope);
-          failures.push(...scopeFailures(memberScope));
+          failures.push(...scopeFailures(memberScope, locale));
         }
       } else {
-        failures.push(failedLayerPart("Team member"));
+        failures.push(failedLayerPart("Team member", locale));
       }
     }
   } else if (teamId) {
     // 團隊層失敗時，團隊預設與成員上限都無法判斷
-    failures.push(failedLayerPart("Team"));
-    if (userId) failures.push(failedLayerPart("Team member"));
+    failures.push(failedLayerPart("Team", locale));
+    if (userId) failures.push(failedLayerPart("Team member", locale));
   }
 
   const parts: Part[] = [
-    ...scopes.flatMap(scopeParts),
+    ...scopes.flatMap((scope) => scopeParts(scope, locale)),
     ...failures,
-    ...tpmParts("LiteLLM Key TPM limit", info.tpm_limit),
-    ...tpmParts("LiteLLM Team TPM limit", teamInfoParsed?.success ? teamInfoParsed.data.tpm_limit : undefined),
+    ...tpmParts("LiteLLM Key TPM limit", info.tpm_limit, locale),
+    ...tpmParts("LiteLLM Team TPM limit", teamInfoParsed?.success ? teamInfoParsed.data.tpm_limit : undefined, locale),
   ];
-  const modelWindow = modelSummaryWindow(scopes);
+  const modelWindow = modelSummaryWindow(scopes, locale);
   if (modelWindow) parts.push({ window: modelWindow, rank: 2, pct: 0 });
   parts.sort(comparePart);
 
   return {
     plan: "LiteLLM Proxy",
     user: userId || "LiteLLM User",
-    balance: pickBalance(parts, scopes[0].spend, failures.length > 0),
+    balance: pickBalance(parts, scopes[0].spend, failures.length > 0, locale),
     windows: parts.map((p) => p.window),
   };
 }

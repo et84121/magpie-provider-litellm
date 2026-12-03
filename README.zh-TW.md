@@ -1,6 +1,6 @@
 # magpie-provider-litellm
 
-[English](README.md) | 繁體中文
+[English](README.md) | 繁體中文 | [简体中文](README.zh-CN.md)
 
 Magpie 原生 LiteLLM Proxy Provider 外掛。
 
@@ -46,7 +46,7 @@ Magpie 原生 LiteLLM Proxy Provider 外掛。
   - **User**：個人上限（`max_budget` + `budget_duration`）。
   - **Team**：僅當金鑰屬於 team（`team_id`）時查詢團隊上限。
   - **Team 成員**：成員個別上限（`team_memberships` 的 `litellm_budget_table.max_budget`）優先，沒有則套團隊預設（優先讀 `/team/info` 的 `team_member_budget_table`，相容平坦欄位 `team_member_budget`）；兩者都沒有就不顯示。
-- 週期中文化：`1h` 每小時、`24h`／`1d` 每日、`7d` 每週、`30d`／`1mo` 每月、`12mo` 每年。
+- 週期名稱隨介面語言：`1h` 每小時、`24h`／`1d` 每日、`7d` 每週、`30d`／`1mo` 每月、`12mo` 每年。
 - 團隊金鑰不套用個人（User）預算：該層標示「（團隊金鑰不計）」、設為 `aside`（僅展示，不擋請求），且不計入剩餘額度。
 - 剩餘額度（balance）以剩餘金額最少、會擋請求的上限為準，並標明是哪一層。上限用量讀不到時，以上限為上界。
 - 任一層讀取失敗會列出「（讀取失敗）」視窗、不計入剩餘額度，且 balance 前面加「最多」，代表它只是上界。團隊金鑰的 User 層失敗不影響結果。
@@ -65,6 +65,18 @@ Magpie 原生 LiteLLM Proxy Provider 外掛。
   - 401 的原始內文與狀態保持不變；重新包裝時移除過時的 `content-length`、`content-encoding`。
 - **429**：有明確證據時，在 `error.message` 後補上限流來源與維度（RPM／TPM／並發等），並說明伺服器建議的重試秒數。判定來源包括 gateway 限流（`rate_limit_type`／`rate_limited_by` 標頭，或 `Rate limit exceeded for` 前綴）、上游供應商、部署冷卻與預算路由。內文超過 64 KiB、讀取超過 250 毫秒，或無法解析時原樣轉傳。保留原始 `Retry-After`。外掛不自動重試，備援切換交由 Magpie。
 - **工作階段**：`chat.headers` Hook 會把 Magpie 的 `sessionID` 注入 `x-litellm-session-id`（僅限此 provider）。
+
+### 6. 介面語言
+
+送到 Magpie 的字（視窗名稱、`display`、`balance` 與 error）會用使用者的語言：支援英文、繁體中文與簡體中文。
+
+- 判定順序，由強到弱：
+  1. Magpie 傳給 `usage` hook 的 `locale`。Magpie 的 plugin API 目前還沒有，外掛已經先讀好，等它上線就自動接手。
+  2. `MAGPIE_LANG`：外掛自己的覆寫，適合終端機、腳本與測試，例：`MAGPIE_LANG=zh-CN magpie quota`。
+  3. `LC_ALL`、`LC_MESSAGES`、`LANG`：標準 POSIX 變數，也是 `magpie quota` 真正看得到的那組。
+- 認得的寫法：`zh_TW.UTF-8`、`zh-TW`、`zh-Hant-HK`、`zh_CN`、`zh-Hans`、`en_US.UTF-8` 等。只有 `zh` 而沒有地區時視為繁體中文。
+- 看不懂的值（`C`、`POSIX`、`fr_FR` 等）一律退回英文，不給半套翻譯的卡片。
+- 字典在 `src/budget-strings.ts`；加一個語言就是多一組條目，漏翻的字串會由型別檢查指出來。
 
 ---
 

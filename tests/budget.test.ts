@@ -8,6 +8,10 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatPeriod, parseDurationToSeconds, queryLiteLLMBudget } from "../src/budget.js";
+import { normalizeLocale, resolveLocale, SUPPORTED_LOCALES } from "../src/locale.js";
+
+/** 既有測試固定用英文，不隨跑測試的人的 LANG 變動 */
+const EN = { locale: "en" };
 
 const STATUS = Symbol("status");
 type HttpError = { [STATUS]: number; body: unknown };
@@ -55,16 +59,30 @@ describe("budget / parseDurationToSeconds", () => {
 
 describe("budget / formatPeriod", () => {
   it("把 LiteLLM 週期轉為英文週期名稱", () => {
-    expect(formatPeriod("1h")).toBe("Hourly");
-    expect(formatPeriod("24h")).toBe("Daily");
-    expect(formatPeriod("1d")).toBe("Daily");
-    expect(formatPeriod("7d")).toBe("Weekly");
-    expect(formatPeriod("30d")).toBe("Monthly");
-    expect(formatPeriod("1mo")).toBe("Monthly");
-    expect(formatPeriod("12mo")).toBe("Yearly");
-    expect(formatPeriod("45m")).toBe("Every 45m");
-    expect(formatPeriod("3mo")).toBe("Every 3 months");
-    expect(formatPeriod(null)).toBe("");
+    expect(formatPeriod("1h", "en")).toBe("Hourly");
+    expect(formatPeriod("24h", "en")).toBe("Daily");
+    expect(formatPeriod("1d", "en")).toBe("Daily");
+    expect(formatPeriod("7d", "en")).toBe("Weekly");
+    expect(formatPeriod("30d", "en")).toBe("Monthly");
+    expect(formatPeriod("1mo", "en")).toBe("Monthly");
+    expect(formatPeriod("12mo", "en")).toBe("Yearly");
+    expect(formatPeriod("45m", "en")).toBe("Every 45m");
+    expect(formatPeriod("3mo", "en")).toBe("Every 3 months");
+    expect(formatPeriod(null, "en")).toBe("");
+  });
+
+  it("同一組輸入在三種語系各自完整，不混語也不退讓", () => {
+    const cases: Array<[string, string, string, string]> = [
+      ["1h", "Hourly", "每小時", "每小时"],
+      ["7d", "Weekly", "每週", "每周"],
+      ["3mo", "Every 3 months", "每 3 個月", "每 3 个月"],
+      ["45m", "Every 45m", "每 45m", "每 45m"],
+    ];
+    for (const [duration, en, zhTW, zhCN] of cases) {
+      expect(formatPeriod(duration, "en")).toBe(en);
+      expect(formatPeriod(duration, "zh-TW")).toBe(zhTW);
+      expect(formatPeriod(duration, "zh-CN")).toBe(zhCN);
+    }
   });
 });
 
@@ -87,7 +105,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/team/info": { team_info: { spend: 238.7, max_budget: 2000, budget_duration: "30d" }, team_memberships: [] },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const key = usage.windows.find((w) => w.name === "Key · Weekly")!;
     expect(key.limit).toBe(100);
@@ -122,7 +140,7 @@ describe("budget / queryLiteLLMBudget", () => {
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const user = usage.windows.find((w) => w.name === "User · Monthly")!;
     expect(user.used).toBe(15);
@@ -148,7 +166,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 0 } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const daily = usage.windows.find((w) => w.name === "Key · Daily")!;
     expect(daily.amount).toBe(4);
@@ -177,7 +195,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 0 } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const hourly = usage.windows.find((w) => w.name === "Key · Hourly")!;
     expect(hourly.display).toBe("$1.00 limit (usage unavailable)");
     expect(hourly.used).toBeUndefined();
@@ -199,7 +217,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 0 } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const modelWindows = usage.windows.filter((w) => w.name === "Model limits");
     expect(modelWindows.length).toBe(1);
@@ -219,7 +237,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 50, max_budget: null } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const keyOnly = usage.windows.find((w) => w.name === "Key · Monthly spend")!;
     expect(keyOnly.display).toBe("$50.00");
@@ -244,7 +262,7 @@ describe("budget / queryLiteLLMBudget", () => {
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.used !== undefined || w.name.startsWith("Key · Daily"))).toBe(false);
     expect(usage.windows.find((w) => w.name === "Key total spend")?.display).toBe("$12.00");
     expect(usage.balance).toBe("$12.00 spent");
@@ -266,7 +284,7 @@ describe("budget / queryLiteLLMBudget", () => {
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const member = usage.windows.find((w) => w.name === "Team member · Monthly")!;
     expect(member.limit).toBe(50);
@@ -281,7 +299,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/team/info": { team_info: { spend: 100 }, team_memberships: [] },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name.startsWith("Team member"))).toBe(false);
   });
 
@@ -294,7 +312,7 @@ describe("budget / queryLiteLLMBudget", () => {
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     // team_memberships 沒有該成員的列 → 花費未知，不以 0 計；上限仍是團隊預設，剩餘額度以上限為上界
     const member = usage.windows.find((w) => w.name === "Team member · Monthly")!;
@@ -319,7 +337,7 @@ describe("budget / queryLiteLLMBudget", () => {
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const member = usage.windows.find((w) => w.name === "Team member · Weekly")!;
     expect(member.limit).toBe(80);
@@ -337,7 +355,7 @@ describe("budget / queryLiteLLMBudget", () => {
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const member = usage.windows.find((w) => w.name === "Team member · Monthly")!;
     expect(member.limit).toBe(50);
@@ -354,7 +372,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/team/info": httpError(403, { team_info: { spend: 238.7, max_budget: 2000, budget_duration: "30d" } }),
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const names = usage.windows.map((w) => w.name);
     expect(names).toContain("Key · Weekly");
     expect(names).toContain("Team (read failed)");
@@ -374,7 +392,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/team/info": { team_info: { spend: 10, max_budget: null }, team_memberships: [] },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name === "User (read failed)")).toBe(false);
     expect(usage.balance).toBe("$61.92 (Key · Weekly)");
   });
@@ -382,7 +400,7 @@ describe("budget / queryLiteLLMBudget", () => {
   it("key/info 失敗時回傳 error，而不是假裝有花費", async () => {
     mockLiteLLM({ "/key/info": httpError(401, { info: { spend: 999, max_budget: 1 } }) });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "bad");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "bad", undefined, EN);
     expect(usage.windows).toEqual([]);
     expect(usage.error).toBe("Could not read the LiteLLM key info");
   });
@@ -393,7 +411,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 1, max_budget: null, budget_duration: "30d" } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const key = usage.windows.find((w) => w.name === "Key · Limit")!;
     expect(key.limit).toBe(0);
     expect(key.used).toBe(100);
@@ -406,7 +424,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 150, max_budget: null } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.find((w) => w.name === "Key · Limit")!.used).toBe(150);
   });
 
@@ -416,7 +434,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 1, max_budget: null, budget_duration: "30d" } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.used !== undefined)).toBe(false);
     expect(usage.balance).toBe("$1.00 spent");
   });
@@ -436,7 +454,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/user/info": { user_info: { spend: 850, max_budget: 1000, budget_duration: "30d" } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows[0].name).toBe("User · Monthly");
     expect(usage.balance).toBe("$2.00 (Key · Daily)");
   });
@@ -460,7 +478,7 @@ describe("budget / queryLiteLLMBudget", () => {
       "/team/info": { team_info: { spend: 0, max_budget: null }, team_memberships: [] },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const modelWindow = usage.windows.find((w) => w.name === "Model limits")!;
     expect(modelWindow.display).toContain("Key · gpt-x");
     expect(modelWindow.display).not.toContain("claude-y");
@@ -481,7 +499,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
       "/team/info": teamInfo,
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     expect(usage.windows.find((w) => w.name === "Key · Weekly")?.limit).toBe(100);
     expect(usage.windows.find((w) => w.name === "Team · Monthly")?.limit).toBe(2000);
@@ -496,7 +514,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
       "/team/info": fx("test-team-info.json"),
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name.startsWith("Team member"))).toBe(false);
   });
 
@@ -505,7 +523,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
     keyInfo.info.user_id = "member-1";
     mockLiteLLM({ "/key/info": keyInfo, "/team/info": fx("test-team-info.json") });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name.startsWith("Team member"))).toBe(false);
   });
 
@@ -524,7 +542,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
     ];
     mockLiteLLM({ "/key/info": keyInfo, "/team/info": teamInfo });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const member = usage.windows.find((w) => w.name === "Team member · Monthly");
     expect(member?.limit).toBe(50);
     expect(member?.amount).toBe(10);
@@ -558,7 +576,7 @@ describe("budget / TPM 設定上限顯示列", () => {
   it("有效設定：Key 與 Team 的 TPM 各列一條純顯示視窗，tokens 千分位顯示", async () => {
     mockLiteLLM(teamKeyRoutes(1000000, 2500000));
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const keyTpm = usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")!;
     expect(keyTpm.display).toBe("1,000,000 tokens/min");
@@ -572,7 +590,7 @@ describe("budget / TPM 設定上限顯示列", () => {
   it("TPM 列不帶 amount、limit、used、resetsAt、span，避免被當成即時用量或進度條", async () => {
     mockLiteLLM(teamKeyRoutes(1000000, 2500000));
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     for (const name of ["LiteLLM Key TPM limit", "LiteLLM Team TPM limit"]) {
       const row = usage.windows.find((w) => w.name === name)!;
@@ -588,7 +606,7 @@ describe("budget / TPM 設定上限顯示列", () => {
     for (const invalid of [null, undefined, 0, -5, 1.5, Number.MAX_SAFE_INTEGER + 1, "2000000"]) {
       mockLiteLLM(teamKeyRoutes(invalid, invalid));
 
-      const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+      const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
       expect(usage.windows.some((w) => w.name.includes("TPM"))).toBe(false);
     }
@@ -600,7 +618,7 @@ describe("budget / TPM 設定上限顯示列", () => {
       "/team/info": httpError(500),
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     expect(usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")?.display).toBe("500,000 tokens/min");
     expect(usage.windows.some((w) => w.name === "LiteLLM Team TPM limit")).toBe(false);
@@ -609,10 +627,10 @@ describe("budget / TPM 設定上限顯示列", () => {
 
   it("TPM 設定不影響美元 budget：剩餘額度、排序與其他視窗與沒有 TPM 時完全相同", async () => {
     mockLiteLLM(teamKeyRoutes(null, null));
-    const without = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const without = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     mockLiteLLM(teamKeyRoutes(1000000, 2500000));
-    const withTpm = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const withTpm = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
 
     const budgetWindows = withTpm.windows.filter((w) => !w.name.includes("TPM"));
     expect(withTpm.balance).toBe(without.balance);
@@ -628,7 +646,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       "/key/info": { info: { max_budget: 100, budget_duration: "7d", user_id: "u", team_id: null } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const key = usage.windows.find((w) => w.name === "Key · Weekly")!;
     expect(key.limit).toBe(100);
     expect(key.amount).toBeUndefined();
@@ -641,7 +659,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       "/key/info": { info: { spend: 0, max_budget: 100, budget_duration: "7d", user_id: null, team_id: null } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const key = usage.windows.find((w) => w.name === "Key · Weekly")!;
     expect(key.amount).toBe(0);
     expect(key.used).toBe(0);
@@ -654,7 +672,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       "/user/info": { user_info: { spend: "12", max_budget: 500, budget_duration: "30d" } },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name === "User (read failed)")).toBe(true);
     expect(usage.windows.some((w) => w.name === "User · Monthly")).toBe(false);
     expect(usage.balance).toBe("Remaining budget unknown (part of the budget could not be read)");
@@ -664,7 +682,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     mockLiteLLM({
       "/key/info": { info: { spend: 10, max_budget: 100, budget_duration: "abc", user_id: "u", team_id: null } },
     });
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const key = usage.windows.find((w) => w.name === "Key · Every abc")!;
     expect(key.limit).toBe(100);
     expect(key.span).toBeUndefined();
@@ -672,7 +690,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     expect(parseDurationToSeconds("0d")).toBeUndefined();
     expect(parseDurationToSeconds("1w")).toBe(604800);
     expect(parseDurationToSeconds("1mo")).toBeUndefined();
-    expect(formatPeriod("1w")).toBe("Weekly");
+    expect(formatPeriod("1w", "en")).toBe("Weekly");
   });
 
   it("budget_limits 單一條目格式錯誤：其餘有效視窗照常顯示，剩餘額度標示 up to 與部分失敗", async () => {
@@ -692,7 +710,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name === "Key · Daily" && w.used === 30)).toBe(true);
     expect(usage.windows.some((w) => w.name === "Key (partly read failed)")).toBe(true);
     expect(usage.balance).toBe("up to $7.00 (Key · Daily)");
@@ -707,7 +725,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       "/team/info": httpError(500),
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name === "Key · Weekly" && w.used === 38)).toBe(true);
     expect(usage.windows.some((w) => w.name === "Team (read failed)")).toBe(true);
     expect(usage.windows.some((w) => w.name === "Team member (read failed)")).toBe(true);
@@ -723,7 +741,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     expect(usage.windows.some((w) => w.name === "Team member (read failed)")).toBe(true);
     expect(usage.windows.some((w) => w.name === "Team member · Monthly")).toBe(false);
   });
@@ -743,7 +761,7 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const models = usage.windows.find((w) => w.name === "Model limits")!;
     expect(models.display).toContain("claude-a $50.00 Daily (usage unavailable)");
     expect(models.display).toContain("some model limits are malformed and were skipped");
@@ -777,7 +795,7 @@ describe("budget / 顯示字串不得含中文（Magpie 沒有 locale）", () =>
       },
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const texts = [usage.balance, ...usage.windows.flatMap((w) => [w.name, w.display])].filter(
       (text): text is string => typeof text === "string",
     );
@@ -793,10 +811,162 @@ describe("budget / 顯示字串不得含中文（Magpie 沒有 locale）", () =>
       "/team/info": httpError(500),
     });
 
-    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, EN);
     const texts = [usage.balance, ...usage.windows.flatMap((w) => [w.name, w.display])].filter(
       (text): text is string => typeof text === "string",
     );
     for (const text of texts) expect(text).not.toMatch(CJK);
+  });
+});
+
+describe("locale / 語系訊號", () => {
+  it("常見寫法都正規化到支援的三種語系", () => {
+    const cases: Array<[string, "en" | "zh-TW" | "zh-CN"]> = [
+      ["en", "en"],
+      ["en_US.UTF-8", "en"],
+      ["en-GB", "en"],
+      ["zh_TW.UTF-8", "zh-TW"],
+      ["zh-Hant", "zh-TW"],
+      ["zh-Hant-HK", "zh-TW"],
+      ["zh_TW", "zh-TW"],
+      ["zh", "zh-TW"],
+      ["zh_CN.UTF-8", "zh-CN"],
+      ["zh-Hans", "zh-CN"],
+      ["zh_SG", "zh-CN"],
+      ["ZH-cn", "zh-CN"],
+    ];
+    for (const [input, expected] of cases) expect(normalizeLocale(input)).toBe(expected);
+  });
+
+  it("空值、C/POSIX 與不認識的語言回 undefined，由呼叫端退到英文", () => {
+    for (const input of [undefined, null, "", "  ", "C", "C.UTF-8", "POSIX", "fr_FR.UTF-8", "ja_JP"])
+      expect(normalizeLocale(input)).toBeUndefined();
+  });
+
+  it("優先序：Magpie 傳入 > MAGPIE_LANG > LC_ALL > LC_MESSAGES > LANG > 英文", () => {
+    const zhTW = { LANG: "zh_TW.UTF-8" };
+    const zhCN = { LANG: "zh_CN.UTF-8" };
+
+    expect(resolveLocale({ magpie: "zh-CN", env: zhTW })).toBe("zh-CN");
+    expect(resolveLocale({ magpie: { locale: "zh-CN" }, env: zhTW })).toBe("zh-CN");
+    expect(resolveLocale({ magpie: { language: "zh-TW" }, env: zhCN })).toBe("zh-TW");
+    expect(resolveLocale({ magpie: "fr", env: zhCN })).toBe("zh-CN");
+    expect(resolveLocale({ env: { ...zhCN, MAGPIE_LANG: "zh-TW" } })).toBe("zh-TW");
+    expect(resolveLocale({ env: { LANG: "en_US.UTF-8", LC_MESSAGES: "zh_CN.UTF-8" } })).toBe("zh-CN");
+    expect(resolveLocale({ env: { LANG: "zh_CN.UTF-8", LC_ALL: "zh_TW.UTF-8" } })).toBe("zh-TW");
+    expect(resolveLocale({ env: { LANG: "C.UTF-8" } })).toBe("en");
+    expect(resolveLocale({ env: {} })).toBe("en");
+  });
+
+  it("只宣告三種語系，避免出現沒有字典的 locale", () => {
+    expect(SUPPORTED_LOCALES).toEqual(["en", "zh-TW", "zh-CN"]);
+  });
+});
+
+describe("locale / 三種語系的用量輸出", () => {
+  /** 團隊金鑰：Key 有 7d 上限、User 的 30d 上限不計、Team 有 30d 上限 */
+  function teamKeyRoutes() {
+    return {
+      "/key/info": {
+        info: {
+          spend: 38.08,
+          max_budget: 100,
+          budget_duration: "7d",
+          user_id: "u-1",
+          team_id: "t-1",
+          tpm_limit: 1000000,
+          model_max_budget_usage: { "gpt-x": { current_spend: 1, budget_limit: 9, time_period: "1d" } },
+        },
+      },
+      "/user/info": { user_info: { spend: 99.67, max_budget: 200, budget_duration: "30d" } },
+      "/team/info": { team_info: { spend: 238.7, max_budget: 2000, budget_duration: "30d" }, team_memberships: [] },
+    };
+  }
+
+  const run = async (locale: string) => {
+    mockLiteLLM(teamKeyRoutes());
+    return queryLiteLLMBudget("http://localhost:4000", "k", undefined, { locale });
+  };
+
+  it("英文", async () => {
+    const usage = await run("en");
+    expect(usage.windows[0].name).toBe("Key · Weekly");
+    expect(usage.balance).toBe("$61.92 (Key · Weekly)");
+    expect(usage.windows.find((w) => w.name === "User · Monthly (not counted for team keys)")).toBeDefined();
+    expect(usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")?.display).toBe("1,000,000 tokens/min");
+    expect(usage.windows.find((w) => w.name === "Model limits")?.display).toContain(
+      "Key · gpt-x $9.00 Daily ($1.00 used)",
+    );
+  });
+
+  it("繁體中文", async () => {
+    const usage = await run("zh-TW");
+    expect(usage.windows[0].name).toBe("Key · 每週");
+    expect(usage.balance).toBe("$61.92（Key · 每週）");
+    expect(usage.windows.find((w) => w.name === "User · 每月（團隊金鑰不計）")).toBeDefined();
+    expect(usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")?.display).toBe("1,000,000 tokens/分鐘");
+    expect(usage.windows.find((w) => w.name === "模型額度")?.display).toContain("Key · gpt-x $9.00 每日（已用 $1.00）");
+  });
+
+  it("簡體中文：用中國慣用詞，不是繁體逐字轉換", async () => {
+    const usage = await run("zh-CN");
+    expect(usage.windows[0].name).toBe("Key · 每周");
+    expect(usage.balance).toBe("$61.92（Key · 每周）");
+    expect(usage.windows.find((w) => w.name === "User · 每月（团队密钥不计）")).toBeDefined();
+    expect(usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")?.display).toBe("1,000,000 tokens/分钟");
+    expect(usage.windows.find((w) => w.name === "模型额度")?.display).toContain("Key · gpt-x $9.00 每日（已用 $1.00）");
+    // 關鍵詞確實是簡體用詞，而不是繁體字
+    const text = usage.windows.map((w) => `${w.name} ${w.display}`).join(" ");
+    expect(text).toContain("额度");
+    expect(text).not.toContain("額度");
+  });
+
+  it("每個語系的顯示文字不含其他語系的字：英文無中文，簡中不出現繁體專用字", async () => {
+    const en = await run("en");
+    const zhCN = await run("zh-CN");
+    const enText = [en.balance, ...en.windows.flatMap((w) => [w.name, w.display])].join(" ");
+    const cnText = [zhCN.balance, ...zhCN.windows.flatMap((w) => [w.name, w.display])].join(" ");
+
+    expect(enText).not.toMatch(/[\u4e00-\u9fff]/);
+    for (const traditional of ["額", "團隊", "讀取", "獲取", "計入", "金鑰", "視窗", "週"]) {
+      expect(cnText).not.toContain(traditional);
+    }
+  });
+
+  it("讀取失敗與用量未取得也跟著語系", async () => {
+    mockLiteLLM({
+      "/key/info": { info: { max_budget: 100, budget_duration: "7d", user_id: "u", team_id: "t" } },
+      "/user/info": "error",
+      "/team/info": httpError(500),
+    });
+    const tw = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, { locale: "zh-TW" });
+    expect(tw.windows.some((w) => w.name === "Team（讀取失敗）")).toBe(true);
+    expect(tw.windows.some((w) => w.name === "Team member（讀取失敗）")).toBe(true);
+    expect(tw.balance).toBe("最多 $100.00（Key · 每週，用量未取得）");
+    expect(tw.windows.find((w) => w.name === "Key · 每週")?.display).toBe("$100.00 上限（用量未取得）");
+
+    const cn = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, { locale: "zh-CN" });
+    expect(cn.windows.some((w) => w.name === "Team（读取失败）")).toBe(true);
+    expect(cn.balance).toBe("最多 $100.00（Key · 每周，用量未获取）");
+
+    mockLiteLLM({ "/key/info": httpError(401) });
+    const error = await queryLiteLLMBudget("http://localhost:4000", "k", undefined, { locale: "zh-CN" });
+    expect(error.error).toBe("无法获取 LiteLLM 密钥信息");
+  });
+
+  it("不指定 locale 時跟著環境，MAGPIE_LANG 可覆寫", async () => {
+    const saved = { ...process.env };
+    try {
+      process.env.MAGPIE_LANG = "zh-CN";
+      delete process.env.LC_ALL;
+      delete process.env.LC_MESSAGES;
+      process.env.LANG = "en_US.UTF-8";
+      mockLiteLLM(teamKeyRoutes());
+      const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+      expect(usage.windows[0].name).toBe("Key · 每周");
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
   });
 });

@@ -4,7 +4,7 @@ A native LiteLLM proxy provider plugin for [Magpie](https://usemagpie.ai/).
 
 It lets AI coding agents (Claude Code, Codex, OpenCode and the rest) use your own or hosted [LiteLLM](https://docs.litellm.ai/) proxy through Magpie, with **native protocol routing**, **dynamic model discovery** and **budget monitoring**.
 
-English | [繁體中文](README.zh-TW.md)
+English | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
 ---
 
@@ -46,10 +46,10 @@ English | [繁體中文](README.zh-TW.md)
   - **User**: the personal limit (`max_budget` + `budget_duration`).
   - **Team**: the team limit, only when the key belongs to a team (`team_id`).
   - **Team member**: the member's own limit (`litellm_budget_table.max_budget` in `team_memberships`) first, else the team's default (read from `team_member_budget_table` in `/team/info`, accepting the flat `team_member_budget`); nothing is shown when neither exists.
-- Periods are spelled out in Chinese: `1h`, `24h`/`1d`, `7d`, `30d`/`1mo`, `12mo`.
-- A team key does not use a personal (User) budget: that layer is marked «（團隊金鑰不計）», set to `aside` (shown, never blocking) and left out of the remaining balance.
+- Periods are named in the plugin's language: `1h`, `24h`/`1d`, `7d`, `30d`/`1mo`, `12mo`.
+- A team key does not use a personal (User) budget: that layer is marked “(not counted for team keys)”, set to `aside` (shown, never blocking) and left out of the remaining balance.
 - The remaining balance is the blocking limit with the least left, and names the layer it came from. When a limit's usage cannot be read, the limit itself is the upper bound.
-- A layer that fails to read is listed as «（讀取失敗）», left out of the balance, and the balance is prefixed with «最多» to say it is only an upper bound. A team key's User layer failing changes nothing.
+- A layer that fails to read is listed as “(read failed)”, left out of the balance, and the balance is prefixed with “up to” to say it is only an upper bound. A team key's User layer failing changes nothing.
 - Every limit window carries `span` (the period in seconds); informational rows that never block carry `aside: true`.
 - Visible in magpie's desktop Quota card and with `magpie quota`.
 - Team and key TPM (tokens per minute) are listed on the account's quota card. They are not a live remainder and play no part in magpie's routing.
@@ -65,6 +65,18 @@ English | [繁體中文](README.zh-TW.md)
   - The 401's status and body are passed on untouched; a stale `content-length` and `content-encoding` are removed when the body is rewrapped.
 - **429**: with clear evidence, the limiter and its dimension (RPM, TPM, concurrency, …) are appended to `error.message`, with the wait the server suggests. Evidence covers a gateway limit (`rate_limit_type` / `rate_limited_by` headers, or a `Rate limit exceeded for` prefix), an upstream provider, a cooling deployment and budget routing. A body over 64 KiB, a read over 250 ms or an unparsable body is passed on untouched. The original `Retry-After` is kept. The plugin never retries; failover stays magpie's.
 - **Session**: the `chat.headers` hook adds magpie's `sessionID` as `x-litellm-session-id` (this provider only).
+
+### 6. Interface language
+
+What the plugin sends to magpie (window names, `display`, `balance` and the error line) is written in the user's language. English, Traditional Chinese and Simplified Chinese are supported.
+
+- The signal, strongest first:
+  1. A `locale` that magpie passes to the `usage` hook. magpie's plugin API has none yet; the plugin already reads it, so it takes over the day it appears.
+  2. `MAGPIE_LANG`, the plugin's own override. Use it in a terminal, a script or a test: `MAGPIE_LANG=zh-CN magpie quota`.
+  3. `LC_ALL`, `LC_MESSAGES`, `LANG`, the standard POSIX variables, and what `magpie quota` really sees.
+- Accepted forms: `zh_TW.UTF-8`, `zh-TW`, `zh-Hant-HK`, `zh_CN`, `zh-Hans`, `en_US.UTF-8`, and so on. A bare `zh` with no region reads as Traditional Chinese.
+- Anything unrecognised (`C`, `POSIX`, `fr_FR`, …) falls back to English rather than to a half-translated card.
+- The dictionary lives in `src/budget-strings.ts`; adding a language there is one more entry, and the type checker names every string it is missing.
 
 ---
 
