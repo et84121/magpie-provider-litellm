@@ -139,6 +139,9 @@ jobs:
           fi
           echo "provenance: $url"
 
+      # npm serves a version's manifest before its attestation is indexed, so
+      # `npm audit signatures` can answer 404 right after a publish. The
+      # document above already proved the attestation exists.
       - name: Registry signatures and attestations verify
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -147,7 +150,15 @@ jobs:
           cd "$RUNNER_TEMP/verify"
           npm init --yes > /dev/null
           npm install --ignore-scripts "magpie-provider-litellm@$VERSION"
-          npm audit signatures
+          for i in $(seq 1 10); do
+            if npm audit signatures; then
+              exit 0
+            fi
+            echo "npm audit signatures failed (attempt $i); waiting for the attestation to be indexed"
+            sleep 15
+          done
+          echo "::error::npm audit signatures did not pass for $VERSION"
+          exit 1
 
       - name: The GitHub attestation covers the published tarball
         env:
