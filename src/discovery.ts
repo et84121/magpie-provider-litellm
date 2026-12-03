@@ -2,6 +2,8 @@
  * @fileoverview 模型探索：/model/info → /v1/models 的端點階梯，兩條路徑共用同一套模型組裝。
  *
  * 階梯規則（權威性由強到弱）：
+ * - 任一階回 401 且內文確認是 key／token 失效 → 丟出 signIn 為 expired 的錯誤，不降級（降級會讓無效的 key 看起來登入成功）。
+ * - 401 但內文無法確認（純文字 Unauthorized、auth_error 兜底、反向代理擋下的路由）→ 照一般失敗處理，避免把健康帳號誤標。
  * - /model/info 傳輸失敗、非 2xx、非 JSON、信封不合，或沒有任何可用列（全是損毀或 wildcard）→ 改查 /v1/models。
  * - 信封合法且 data 為空 → 權威的空結果，回傳 {}，不再降級。
  * - 有可用列 → 權威結果。即使全是非對話模型，也不從較弱的 /v1/models 補回來（那會把 embedding 誤推成對話模型）。
@@ -12,6 +14,7 @@
  * litellm_params.model 是上游部署名，只用來查外部上限，不送上 proxy。
  */
 
+import { readBoundedText } from "./bounded-body.js";
 import type { LiteLLMModelInfoEntry } from "./litellm-schema.js";
 import { ListEnvelopeSchema, ModelInfoRowSchema, ModelsListRowSchema } from "./litellm-schema.js";
 import { type ModelLimit, type ModelsDevCatalog, lookupLimit } from "./limits.js";
@@ -26,6 +29,7 @@ import {
   resolveReasoning,
   UNKNOWN_OUTPUT_FALLBACK,
 } from "./protocol.js";
+import { SignInState, UnauthorizedOutcome, classifyUnauthorized } from "./sign-in.js";
 import { type ModelProtocolPackage, REQUEST_TIMEOUT_MS } from "./types.js";
 
 /** 探索請求的逾時，避免連線黑洞時卡住模型清單 */
@@ -62,6 +66,18 @@ export interface DiscoveryOptions {
 
 /** 單一端點的結果：空的權威結果，或至少一個可用列 */
 type Listing = { kind: "empty" } | { kind: "rows"; rows: LiteLLMModelInfoEntry[] };
+
+/**
+ * 金鑰被 proxy 拒絕：探索端點回 401，且內文確認是 key／token 失效。帶 signIn 讓 Magpie 判定這把 key 失效。
+ */
+export class DiscoverySignInError extends Error {
+  readonly signIn = SignInState.EXPIRED;
+
+  constructor(url: string) {
+    super(`LiteLLM rejected the API key at ${url} (401). The key is invalid, expired, or not allowed on this proxy.`);
+    this.name = "DiscoverySignInError";
+  }
+}
 
 /**
  * 解析 /model/info 單列；不合的列回傳 undefined（略過，不影響其他列）
@@ -114,7 +130,8 @@ function hasExplicitMetadata(entry: LiteLLMModelInfoEntry): boolean {
 }
 
 /**
- * 讀取一個列表端點。傳輸或形狀不合回傳 undefined（交給下一階）；不合格的列只略過該列並記錄數量。
+ * 讀取一個列表端點。401 且內文確認 key 失效時往上拋；其餘 401 與傳輸、形狀不合一樣回傳 undefined（交給下一階）；
+ * 不合格的列只略過該列並記錄數量。
  * @private
  */
 async function readListing(
@@ -123,13 +140,26 @@ async function readListing(
   toEntry: (raw: unknown) => LiteLLMModelInfoEntry | undefined,
 ): Promise<Listing | undefined> {
   const fetcher = options.fetcher ?? fetch;
+  let res: Response;
   try {
-    const res = await fetcher(url, {
+    res = await fetcher(url, {
       headers: { Authorization: `Bearer ${options.apiKey}` },
       signal: AbortSignal.timeout(options.timeoutMs ?? DISCOVERY_TIMEOUT_MS),
     });
-    if (!res.ok) return undefined;
+  } catch {
+    return undefined;
+  }
+  if (res.status === 401) {
+    // 只有確認的 key 失效才標 expired，與推論請求的 401 判定同一套規則；
+    // 無法判定的 401（反向代理擋下根路徑等）若也標 expired，會把健康帳號卡在需重新登入。
+    if (classifyUnauthorized(await readBoundedText(res)) === UnauthorizedOutcome.KEY_FAILURE) {
+      throw new DiscoverySignInError(url);
+    }
+    return undefined;
+  }
+  if (!res.ok) return undefined;
 
+  try {
     const envelope = ListEnvelopeSchema.safeParse(await res.json());
     if (!envelope.success) return undefined;
     if (envelope.data.data.length === 0) return { kind: "empty" };
@@ -251,6 +281,7 @@ async function assembleAll(
 /**
  * 探索 LiteLLM 上此金鑰可用的模型。
  * 回傳 {} 代表權威的空清單；回傳 undefined 代表兩階都不可用，呼叫端應保留既有清單。
+ * 任一階回 401 且內文確認 key 失效時丟出 DiscoverySignInError（signIn: "expired"）。
  * @example
  * const models = await discoverModels({ rootUrl, apiBase, apiKey, loadExternal });
  * return models ?? provider.models;
