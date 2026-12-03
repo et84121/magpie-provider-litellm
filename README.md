@@ -176,6 +176,8 @@ npm 上還沒有這個套件時，無法在 npmjs.com 先設定 trusted publishe
 2. 存成 repo secret `NPM_TOKEN`。
 3. 推 tag 發佈。
 
+`0.1.0` 就是這樣發的。從 `0.1.1` 起 trusted publisher 已生效，`NPM_TOKEN` 已從 repo secret 刪除，發佈只有 OIDC 一條路。
+
 > npm 已宣布 2027 年 1 月起，bypass 2FA token 不能再直接 publish，只能 stage 後由 maintainer 用 2FA 核准（[公告](https://github.blog/changelog/2026-07-31-restricting-npm-bypass-2fa-granular-access-tokens/)）。那之後 bootstrap 要改走 staged publishing，或先在有 2FA 的環境做一次首次發佈。
 
 ### 之後（不需要任何長期 token）
