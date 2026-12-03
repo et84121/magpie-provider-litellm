@@ -18,8 +18,9 @@
  * - Magpie usage 回傳格式（used 未知時不可給 0、aside 不擋請求）：https://usemagpie.ai/docs/plugins
  *
  * 所有外部回應在 boundary 以 Zod 驗證，之後只用 z.infer 出來的型別。
- * 缺少或格式錯誤的花費不視為 0；格式錯誤的巢狀條目會略過並標示「部分視窗讀取失敗」。
- * 任一層讀取失敗會列出「（讀取失敗）」視窗，且剩餘額度改為「最多」的上界，不假裝資料完整。
+ * 缺少或格式錯誤的花費不視為 0；格式錯誤的巢狀條目會略過並標示 "partly read failed"。
+ * 任一層讀取失敗會列出 "(read failed)" 視窗，且剩餘額度改成 "up to" 的上界，不假裝資料完整。
+ * 送到 Magpie 的視窗名稱、display、balance 與 error 一律用英文（Magpie plugin API 沒有 locale）。
  */
 
 import { z } from "zod";
@@ -93,7 +94,7 @@ type BudgetLimitEntry = z.infer<typeof BudgetLimitEntrySchema>;
 type Membership = z.infer<typeof MembershipSchema>;
 type TeamInfo = z.infer<typeof TeamInfoSchema>;
 
-type Level = "Key" | "User" | "Team" | "Team 成員";
+type Level = "Key" | "User" | "Team" | "Team member";
 
 /** 一個已驗證的 per-model 預算條目 */
 interface ModelUsage {
@@ -153,8 +154,8 @@ export function parseDurationToSeconds(duration?: string | null): number | undef
 }
 
 /**
- * 將 LiteLLM 的 budget_duration / time_period 轉為中文週期
- * 例："1h" -> 每小時、"24h" / "1d" -> 每日、"7d" / "1w" -> 每週、"30d" / "1mo" -> 每月、"12mo" -> 每年
+ * 將 LiteLLM 的 budget_duration / time_period 轉為英文週期名稱
+ * 例："1h" -> Hourly、"24h" / "1d" -> Daily、"7d" / "1w" -> Weekly、"30d" / "1mo" -> Monthly、"12mo" -> Yearly
  */
 export function formatPeriod(duration?: string | null): string {
   if (!duration) return "";
@@ -163,21 +164,21 @@ export function formatPeriod(duration?: string | null): string {
   const months = trimmed.match(/^(\d+)mo$/i);
   if (months) {
     const n = Number(months[1]);
-    if (n === 1) return "每月";
-    if (n === 12) return "每年";
-    return `每 ${n} 個月`;
+    if (n === 1) return "Monthly";
+    if (n === 12) return "Yearly";
+    return `Every ${n} months`;
   }
 
   const named: Record<number, string> = {
-    3600: "每小時",
-    86400: "每日",
-    604800: "每週",
-    2592000: "每月",
-    31536000: "每年",
+    3600: "Hourly",
+    86400: "Daily",
+    604800: "Weekly",
+    2592000: "Monthly",
+    31536000: "Yearly",
   };
   const seconds = parseDurationToSeconds(trimmed);
   if (seconds !== undefined && named[seconds]) return named[seconds];
-  return `每 ${trimmed}`;
+  return `Every ${trimmed}`;
 }
 
 /**
@@ -286,7 +287,7 @@ function capPart(
     span: parseDurationToSeconds(duration),
   };
   if (!enforced) {
-    return { window: { ...window, name: `${name}（團隊金鑰不計）`, aside: true }, rank: 1, pct: 0 };
+    return { window: { ...window, name: `${name} (not counted for team keys)`, aside: true }, rank: 1, pct: 0 };
   }
   const pct = max > 0 ? Math.round((spend / max) * 100) : 100;
   return {
@@ -303,10 +304,10 @@ function capPart(
  */
 function unknownUsagePart(name: string, max: number, duration: string | null | undefined, enforced: boolean): Part {
   const window: MagpieUsageWindow = {
-    name: enforced ? name : `${name}（團隊金鑰不計）`,
+    name: enforced ? name : `${name} (not counted for team keys)`,
     limit: round2(max),
     unit: "USD",
-    display: `$${max.toFixed(2)} 上限（用量未取得）`,
+    display: `$${max.toFixed(2)} limit (usage unavailable)`,
     span: parseDurationToSeconds(duration),
   };
   if (!enforced) return { window: { ...window, aside: true }, rank: 1, pct: 0 };
@@ -315,12 +316,13 @@ function unknownUsagePart(name: string, max: number, duration: string | null | u
 
 /**
  * 花費資訊列：不擋請求，標為 aside。沒有上限可算比例，所以只給 display、不給 amount，
- * 否則 Magpie 會把它顯示成「0%」這種誤導的百分比。有設 budget_duration 時標示週期，無週期才標累計花費
+ * 否則 Magpie 會把它顯示成「0%」這種誤導的百分比。
+ * 有設 budget_duration 時標示週期（"Weekly spend"），無週期才標總花費（"total spend"）
  * @private
  */
 function spendPart(scope: Scope): Part {
-  const name = scope.duration ? `${scope.level} · ${formatPeriod(scope.duration)} 花費` : `${scope.level} 累計花費`;
-  const display = scope.spend === undefined ? "用量未取得" : `$${scope.spend.toFixed(2)}`;
+  const name = scope.duration ? `${scope.level} · ${formatPeriod(scope.duration)} spend` : `${scope.level} total spend`;
+  const display = scope.spend === undefined ? "Usage unavailable" : `$${scope.spend.toFixed(2)}`;
   return { window: { name, display, aside: true }, rank: 2, pct: 0 };
 }
 
@@ -333,7 +335,7 @@ function tpmParts(name: string, tpm: unknown): Part[] {
   const parsed = z.number().nullish().safeParse(tpm);
   const limit = parsed.success ? positive(parsed.data) : null;
   if (limit === null || !Number.isSafeInteger(limit)) return [];
-  return [{ window: { name, display: `${limit.toLocaleString("en-US")} tokens/分鐘`, aside: true }, rank: 2, pct: 0 }];
+  return [{ window: { name, display: `${limit.toLocaleString("en-US")} tokens/min`, aside: true }, rank: 2, pct: 0 }];
 }
 
 /**
@@ -341,7 +343,11 @@ function tpmParts(name: string, tpm: unknown): Part[] {
  * @private
  */
 function failedLayerPart(level: string): Part {
-  return { window: { name: `${level}（讀取失敗）`, display: "讀取失敗，未計入剩餘額度" }, rank: 1, pct: 0 };
+  return {
+    window: { name: `${level} (read failed)`, display: "Read failed, not counted toward remaining budget" },
+    rank: 1,
+    pct: 0,
+  };
 }
 
 /**
@@ -350,7 +356,10 @@ function failedLayerPart(level: string): Part {
  */
 function partialFailurePart(level: Level): Part {
   return {
-    window: { name: `${level}（部分視窗讀取失敗）`, display: "部分預算視窗格式錯誤，未計入剩餘額度" },
+    window: {
+      name: `${level} (partly read failed)`,
+      display: "Some budget windows are malformed and not counted toward remaining budget",
+    },
     rank: 1,
     pct: 0,
   };
@@ -364,7 +373,7 @@ function scopeParts(scope: Scope): Part[] {
   const parts: Part[] = [];
 
   if (scope.max !== null) {
-    const name = `${scope.level} · ${formatPeriod(scope.duration) || "上限"}`;
+    const name = `${scope.level} · ${formatPeriod(scope.duration) || "Limit"}`;
     parts.push(
       scope.spend === undefined
         ? unknownUsagePart(name, scope.max, scope.duration, scope.enforced)
@@ -481,35 +490,35 @@ function modelSummaryWindow(scopes: Scope[]): MagpieUsageWindow | undefined {
   for (const scope of scopes) {
     if (!scope.enforced) continue;
     for (const model of scope.models) {
-      const spent = model.spent === undefined ? "已用量未取得" : `已用 $${model.spent.toFixed(2)}`;
+      const spent = model.spent === undefined ? "usage unavailable" : `$${model.spent.toFixed(2)} used`;
       parts.push(
-        `${scope.level} · ${model.model} $${model.limit.toFixed(2)}${model.period ? ` ${formatPeriod(model.period)}` : ""}（${spent}）`,
+        `${scope.level} · ${model.model} $${model.limit.toFixed(2)}${model.period ? ` ${formatPeriod(model.period)}` : ""} (${spent})`,
       );
     }
-    if (scope.invalidModels > 0) parts.push(`${scope.level} · 部分模型額度格式錯誤，已略過`);
+    if (scope.invalidModels > 0) parts.push(`${scope.level} · some model limits are malformed and were skipped`);
   }
   if (parts.length === 0) return undefined;
-  return { name: "模型額度", display: parts.join("；") };
+  return { name: "Model limits", display: parts.join("; ") };
 }
 
 /**
  * 剩餘額度：所有會擋請求的上限中，剩餘金額最少者（最先擋住請求的那一個）。
- * 用量未取得的上限以 limit 作上界。只要有任何不確定（用量未取得或某層讀取失敗），前面加「最多」。
+ * 用量未取得的上限以 limit 作上界。只要有任何不確定（用量未取得或某層讀取失敗），前面加 "up to"。
  * 沒有任何可用上限時，若有層讀取失敗則回報未知，不以花費總額暗示無限制。
  * @private
  */
 function pickBalance(parts: Part[], keySpend: number | undefined, layerFailed: boolean): string {
   const caps = parts.flatMap((p) => (p.cap ? [p.cap] : []));
   if (caps.length === 0) {
-    if (layerFailed) return "剩餘額度未知（部分預算讀取失敗）";
-    return keySpend === undefined ? "用量未取得" : `$${keySpend.toFixed(2)} spent`;
+    if (layerFailed) return "Remaining budget unknown (part of the budget could not be read)";
+    return keySpend === undefined ? "Usage unavailable" : `$${keySpend.toFixed(2)} spent`;
   }
 
   const bound = (cap: Cap) => cap.remaining ?? cap.limit;
   const tightest = caps.reduce((a, b) => (bound(b) < bound(a) ? b : a));
   const uncertain = layerFailed || caps.some((cap) => cap.remaining === undefined);
-  const label = tightest.remaining === undefined ? `${tightest.name}，用量未取得` : tightest.name;
-  return `${uncertain ? "最多 " : ""}$${bound(tightest).toFixed(2)}（${label}）`;
+  const label = tightest.remaining === undefined ? `${tightest.name}, usage unavailable` : tightest.name;
+  return `${uncertain ? "up to " : ""}$${bound(tightest).toFixed(2)} (${label})`;
 }
 
 /**
@@ -536,10 +545,10 @@ async function getJson(url: string, headers: Record<string, string>, signal?: Ab
 
 /**
  * 查詢 LiteLLM 的多層級預算並轉換為 Magpie Usage 格式
- * 層級：Key（含多視窗與 per-model）、User（團隊金鑰下只顯示）、Team（僅團隊金鑰）、Team 成員（有效成員預算時）
+ * 層級：Key（含多視窗與 per-model）、User（團隊金鑰下只顯示）、Team（僅團隊金鑰）、Team member（有效成員預算時）
  * @example
  * const usage = await queryLiteLLMBudget("http://localhost:4000", apiKey);
- * usage.balance; // "$61.92（Key · 每週）" 或 "最多 $61.92（Key · 每週）"
+ * usage.balance; // "$61.92 (Key · Weekly)" 或 "up to $61.92 (Key · Weekly)"
  */
 export async function queryLiteLLMBudget(
   rawBaseUrl: string,
@@ -551,7 +560,12 @@ export async function queryLiteLLMBudget(
 
   const keyParsed = KeyInfoResponseSchema.safeParse(await getJson(`${rootUrl}/key/info`, headers, signal));
   if (!keyParsed.success) {
-    return { plan: "LiteLLM Proxy", user: "LiteLLM User", windows: [], error: "無法取得 LiteLLM 金鑰資訊" };
+    return {
+      plan: "LiteLLM Proxy",
+      user: "LiteLLM User",
+      windows: [],
+      error: "Could not read the LiteLLM key info",
+    };
   }
   const info = keyParsed.data.info;
 
@@ -600,25 +614,25 @@ export async function queryLiteLLMBudget(
           teamDefaultBlock(teamInfo),
         );
         if (block) {
-          const memberScope = toScope("Team 成員", block, membership.row?.spend ?? undefined, true);
+          const memberScope = toScope("Team member", block, membership.row?.spend ?? undefined, true);
           scopes.push(memberScope);
           failures.push(...scopeFailures(memberScope));
         }
       } else {
-        failures.push(failedLayerPart("Team 成員"));
+        failures.push(failedLayerPart("Team member"));
       }
     }
   } else if (teamId) {
     // 團隊層失敗時，團隊預設與成員上限都無法判斷
     failures.push(failedLayerPart("Team"));
-    if (userId) failures.push(failedLayerPart("Team 成員"));
+    if (userId) failures.push(failedLayerPart("Team member"));
   }
 
   const parts: Part[] = [
     ...scopes.flatMap(scopeParts),
     ...failures,
-    ...tpmParts("LiteLLM Key TPM 設定上限", info.tpm_limit),
-    ...tpmParts("LiteLLM Team TPM 設定上限", teamInfoParsed?.success ? teamInfoParsed.data.tpm_limit : undefined),
+    ...tpmParts("LiteLLM Key TPM limit", info.tpm_limit),
+    ...tpmParts("LiteLLM Team TPM limit", teamInfoParsed?.success ? teamInfoParsed.data.tpm_limit : undefined),
   ];
   const modelWindow = modelSummaryWindow(scopes);
   if (modelWindow) parts.push({ window: modelWindow, rank: 2, pct: 0 });

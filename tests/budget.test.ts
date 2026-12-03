@@ -1,6 +1,7 @@
 /**
  * @fileoverview 測試 LiteLLM 多層級預算探測邏輯
  * 回應形狀依 2026-11 實機 /key/info、/user/info、/team/info 回傳與 LiteLLM 原始碼整理，已去除識別資料。
+ * 送到 Magpie 的視窗名稱與 display 為英文，斷言直接比對這些英文字串。
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -53,15 +54,16 @@ describe("budget / parseDurationToSeconds", () => {
 });
 
 describe("budget / formatPeriod", () => {
-  it("把 LiteLLM 週期轉為中文", () => {
-    expect(formatPeriod("1h")).toBe("每小時");
-    expect(formatPeriod("24h")).toBe("每日");
-    expect(formatPeriod("1d")).toBe("每日");
-    expect(formatPeriod("7d")).toBe("每週");
-    expect(formatPeriod("30d")).toBe("每月");
-    expect(formatPeriod("1mo")).toBe("每月");
-    expect(formatPeriod("12mo")).toBe("每年");
-    expect(formatPeriod("45m")).toBe("每 45m");
+  it("把 LiteLLM 週期轉為英文週期名稱", () => {
+    expect(formatPeriod("1h")).toBe("Hourly");
+    expect(formatPeriod("24h")).toBe("Daily");
+    expect(formatPeriod("1d")).toBe("Daily");
+    expect(formatPeriod("7d")).toBe("Weekly");
+    expect(formatPeriod("30d")).toBe("Monthly");
+    expect(formatPeriod("1mo")).toBe("Monthly");
+    expect(formatPeriod("12mo")).toBe("Yearly");
+    expect(formatPeriod("45m")).toBe("Every 45m");
+    expect(formatPeriod("3mo")).toBe("Every 3 months");
     expect(formatPeriod(null)).toBe("");
   });
 });
@@ -87,7 +89,7 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const key = usage.windows.find((w) => w.name === "Key · 每週")!;
+    const key = usage.windows.find((w) => w.name === "Key · Weekly")!;
     expect(key.limit).toBe(100);
     expect(key.amount).toBe(38.08);
     expect(key.used).toBe(38);
@@ -95,20 +97,20 @@ describe("budget / queryLiteLLMBudget", () => {
     expect(key.span).toBe(7 * 86400);
     expect(key.aside).toBeUndefined();
 
-    const user = usage.windows.find((w) => w.name.startsWith("User · 每月"))!;
-    expect(user.name).toBe("User · 每月（團隊金鑰不計）");
+    const user = usage.windows.find((w) => w.name.startsWith("User · Monthly"))!;
+    expect(user.name).toBe("User · Monthly (not counted for team keys)");
     expect(user.used).toBeUndefined();
     expect(user.aside).toBe(true);
 
-    // Key 主上限列已呈現總花費，不再重複列出累計花費
-    expect(usage.windows.some((w) => w.name === "Key 累計花費")).toBe(false);
+    // Key 主上限列已呈現總花費，不再重複列出總花費
+    expect(usage.windows.some((w) => w.name === "Key total spend")).toBe(false);
 
-    const team = usage.windows.find((w) => w.name === "Team · 每月")!;
+    const team = usage.windows.find((w) => w.name === "Team · Monthly")!;
     expect(team.limit).toBe(2000);
 
     // 會擋的 Key 排在前面，剩餘額度以它為準
-    expect(usage.windows[0].name).toBe("Key · 每週");
-    expect(usage.balance).toBe("$61.92（Key · 每週）");
+    expect(usage.windows[0].name).toBe("Key · Weekly");
+    expect(usage.balance).toBe("$61.92 (Key · Weekly)");
     expect(usage.user).toBe("u-1");
   });
 
@@ -122,10 +124,10 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const user = usage.windows.find((w) => w.name === "User · 每月")!;
+    const user = usage.windows.find((w) => w.name === "User · Monthly")!;
     expect(user.used).toBe(15);
     expect(user.display).toBe("$73.35 / $500.00");
-    expect(usage.balance).toBe("$426.65（User · 每月）");
+    expect(usage.balance).toBe("$426.65 (User · Monthly)");
   });
 
   it("多視窗 budget_limits：每個視窗各一條，用量來自 budget_limits_usage", async () => {
@@ -148,21 +150,21 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const daily = usage.windows.find((w) => w.name === "Key · 每日")!;
+    const daily = usage.windows.find((w) => w.name === "Key · Daily")!;
     expect(daily.amount).toBe(4);
     expect(daily.limit).toBe(10);
     expect(daily.used).toBe(40);
     expect(daily.resetsAt).toBe("2026-11-19T00:00:00.000Z");
     expect(daily.span).toBe(86400);
 
-    const monthly = usage.windows.find((w) => w.name === "Key · 每月")!;
+    const monthly = usage.windows.find((w) => w.name === "Key · Monthly")!;
     expect(monthly.used).toBe(12);
 
     // 最緊的是每日（剩 $6），即使月度用量百分比較低也不影響
-    expect(usage.balance).toBe("$6.00（Key · 每日）");
+    expect(usage.balance).toBe("$6.00 (Key · Daily)");
   });
 
-  it("多視窗但用量讀不到：照實標示上限，剩餘額度以上限為上界並標示「最多」", async () => {
+  it("多視窗但用量讀不到：照實標示上限，剩餘額度以上限為上界並標示 up to", async () => {
     mockLiteLLM({
       "/key/info": {
         info: {
@@ -176,10 +178,10 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const hourly = usage.windows.find((w) => w.name === "Key · 每小時")!;
-    expect(hourly.display).toBe("$1.00 上限（用量未取得）");
+    const hourly = usage.windows.find((w) => w.name === "Key · Hourly")!;
+    expect(hourly.display).toBe("$1.00 limit (usage unavailable)");
     expect(hourly.used).toBeUndefined();
-    expect(usage.balance).toBe("最多 $1.00（Key · 每小時，用量未取得）");
+    expect(usage.balance).toBe("up to $1.00 (Key · Hourly, usage unavailable)");
   });
 
   it("per-model 預算：合併成一條字串摘要，不展開成多條視窗", async () => {
@@ -199,10 +201,12 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const modelWindows = usage.windows.filter((w) => w.name === "模型額度");
+    const modelWindows = usage.windows.filter((w) => w.name === "Model limits");
     expect(modelWindows.length).toBe(1);
-    expect(modelWindows[0].display).toContain("Key · claude-opus-5 $200.00 每月（已用 $3.50）");
-    expect(modelWindows[0].display).toContain("Key · gpt-6-luna $10.00 每日（已用 $0.00）");
+    expect(modelWindows[0].display).toContain("Key · claude-opus-5 $200.00 Monthly ($3.50 used)");
+    expect(modelWindows[0].display).toContain("Key · gpt-6-luna $10.00 Daily ($0.00 used)");
+    // 多條條目之間用分號分隔，仍是一條視窗
+    expect(modelWindows[0].display).toContain("; ");
     // 沒有任何上限層的 key 只剩累計花費，不應被 per-model 字串影響剩餘額度
     expect(usage.balance).toBe("$5.00 spent");
   });
@@ -217,13 +221,13 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const keyOnly = usage.windows.find((w) => w.name === "Key · 每月 花費")!;
+    const keyOnly = usage.windows.find((w) => w.name === "Key · Monthly spend")!;
     expect(keyOnly.display).toBe("$50.00");
     // 沒有上限可算比例：只給 display，不給 amount，Magpie 才不會顯示誤導的百分比
     expect(keyOnly.amount).toBeUndefined();
     expect(keyOnly.aside).toBe(true);
-    expect(usage.windows.find((w) => w.name === "User 每月 花費")).toBeUndefined();
-    expect(usage.windows.find((w) => w.name === "User 累計花費")).toBeDefined();
+    expect(usage.windows.find((w) => w.name === "User Monthly spend")).toBeUndefined();
+    expect(usage.windows.find((w) => w.name === "User total spend")).toBeDefined();
     expect(usage.balance).toBe("$50.00 spent");
   });
 
@@ -241,8 +245,8 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.used !== undefined || w.name.startsWith("Key · 每日"))).toBe(false);
-    expect(usage.windows.find((w) => w.name === "Key 累計花費")?.display).toBe("$12.00");
+    expect(usage.windows.some((w) => w.used !== undefined || w.name.startsWith("Key · Daily"))).toBe(false);
+    expect(usage.windows.find((w) => w.name === "Key total spend")?.display).toBe("$12.00");
     expect(usage.balance).toBe("$12.00 spent");
   });
 
@@ -264,10 +268,11 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const member = usage.windows.find((w) => w.name === "Team 成員 · 每月")!;
+    const member = usage.windows.find((w) => w.name === "Team member · Monthly")!;
     expect(member.limit).toBe(50);
     expect(member.amount).toBe(10);
-    expect(usage.balance).toBe("$40.00（Team 成員 · 每月）");
+    expect(member.used).toBe(20);
+    expect(usage.balance).toBe("$40.00 (Team member · Monthly)");
   });
 
   it("Team 成員：找不到該使用者的成員預算時不顯示此層", async () => {
@@ -277,7 +282,7 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name.startsWith("Team 成員"))).toBe(false);
+    expect(usage.windows.some((w) => w.name.startsWith("Team member"))).toBe(false);
   });
 
   it("團隊預設成員上限：成員沒有個別上限時套用 team_member_budget（對齊 LiteLLM）", async () => {
@@ -292,11 +297,11 @@ describe("budget / queryLiteLLMBudget", () => {
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
     // team_memberships 沒有該成員的列 → 花費未知，不以 0 計；上限仍是團隊預設，剩餘額度以上限為上界
-    const member = usage.windows.find((w) => w.name === "Team 成員 · 每月")!;
+    const member = usage.windows.find((w) => w.name === "Team member · Monthly")!;
     expect(member.limit).toBe(30);
     expect(member.amount).toBeUndefined();
     expect(member.used).toBeUndefined();
-    expect(usage.balance).toBe("最多 $30.00（Team 成員 · 每月，用量未取得）");
+    expect(usage.balance).toBe("up to $30.00 (Team member · Monthly, usage unavailable)");
   });
 
   it("團隊預設成員上限：優先讀 /team/info 的 team_member_budget_table", async () => {
@@ -316,9 +321,9 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const member = usage.windows.find((w) => w.name === "Team 成員 · 每週")!;
+    const member = usage.windows.find((w) => w.name === "Team member · Weekly")!;
     expect(member.limit).toBe(80);
-    expect(usage.windows.some((w) => w.name === "Team 成員 · 每月")).toBe(false);
+    expect(usage.windows.some((w) => w.name === "Team member · Monthly")).toBe(false);
   });
 
   it("成員個別上限優先於團隊預設", async () => {
@@ -334,7 +339,7 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const member = usage.windows.find((w) => w.name === "Team 成員 · 每月")!;
+    const member = usage.windows.find((w) => w.name === "Team member · Monthly")!;
     expect(member.limit).toBe(50);
     expect(member.amount).toBe(5);
   });
@@ -351,12 +356,12 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
     const names = usage.windows.map((w) => w.name);
-    expect(names).toContain("Key · 每週");
-    expect(names).toContain("Team（讀取失敗）");
-    expect(names).not.toContain("Team · 每月");
-    expect(names).not.toContain("User（讀取失敗）");
+    expect(names).toContain("Key · Weekly");
+    expect(names).toContain("Team (read failed)");
+    expect(names).not.toContain("Team · Monthly");
+    expect(names).not.toContain("User (read failed)");
     // 團隊強制上限可能存在，剩餘額度只能是上界
-    expect(usage.balance).toBe("最多 $61.92（Key · 每週）");
+    expect(usage.balance).toBe("up to $61.92 (Key · Weekly)");
     expect(usage.error).toBeUndefined();
   });
 
@@ -370,8 +375,8 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name === "User（讀取失敗）")).toBe(false);
-    expect(usage.balance).toBe("$61.92（Key · 每週）");
+    expect(usage.windows.some((w) => w.name === "User (read failed)")).toBe(false);
+    expect(usage.balance).toBe("$61.92 (Key · Weekly)");
   });
 
   it("key/info 失敗時回傳 error，而不是假裝有花費", async () => {
@@ -379,7 +384,7 @@ describe("budget / queryLiteLLMBudget", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "bad");
     expect(usage.windows).toEqual([]);
-    expect(usage.error).toBe("無法取得 LiteLLM 金鑰資訊");
+    expect(usage.error).toBe("Could not read the LiteLLM key info");
   });
 
   it("上限為 0 是真的 $0 上限（LiteLLM 會擋請求）：已用盡、剩餘 $0；null 才是無上限", async () => {
@@ -389,10 +394,10 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const key = usage.windows.find((w) => w.name === "Key · 上限")!;
+    const key = usage.windows.find((w) => w.name === "Key · Limit")!;
     expect(key.limit).toBe(0);
     expect(key.used).toBe(100);
-    expect(usage.balance).toBe("$0.00（Key · 上限）");
+    expect(usage.balance).toBe("$0.00 (Key · Limit)");
   });
 
   it("超支時百分比照實超過 100，不截斷", async () => {
@@ -402,7 +407,7 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.find((w) => w.name === "Key · 上限")!.used).toBe(150);
+    expect(usage.windows.find((w) => w.name === "Key · Limit")!.used).toBe(150);
   });
 
   it("上限為 null 視為無上限，只列花費資訊，不產生進度條", async () => {
@@ -432,8 +437,8 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows[0].name).toBe("User · 每月");
-    expect(usage.balance).toBe("$2.00（Key · 每日）");
+    expect(usage.windows[0].name).toBe("User · Monthly");
+    expect(usage.balance).toBe("$2.00 (Key · Daily)");
   });
 
   it("團隊金鑰下，User 層的模型上限不列入模型額度，Key 層的仍列出", async () => {
@@ -456,7 +461,7 @@ describe("budget / queryLiteLLMBudget", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const modelWindow = usage.windows.find((w) => w.name === "模型額度")!;
+    const modelWindow = usage.windows.find((w) => w.name === "Model limits")!;
     expect(modelWindow.display).toContain("Key · gpt-x");
     expect(modelWindow.display).not.toContain("claude-y");
   });
@@ -478,10 +483,10 @@ describe("budget / 實機 fixture（脫敏）", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    expect(usage.windows.find((w) => w.name === "Key · 每週")?.limit).toBe(100);
-    expect(usage.windows.find((w) => w.name === "Team · 每月")?.limit).toBe(2000);
-    expect(usage.windows.find((w) => w.name === "User · 每月（團隊金鑰不計）")).toBeDefined();
-    expect(usage.balance).toBe(`$${(100 - keyInfo.info.spend).toFixed(2)}（Key · 每週）`);
+    expect(usage.windows.find((w) => w.name === "Key · Weekly")?.limit).toBe(100);
+    expect(usage.windows.find((w) => w.name === "Team · Monthly")?.limit).toBe(2000);
+    expect(usage.windows.find((w) => w.name === "User · Monthly (not counted for team keys)")).toBeDefined();
+    expect(usage.balance).toBe(`$${(100 - keyInfo.info.spend).toFixed(2)} (Key · Weekly)`);
   });
 
   it("實機情境 A：成員在 members_with_roles 內、但 team_memberships 無紀錄，團隊無預設上限 → 不顯示成員層", async () => {
@@ -492,7 +497,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name.startsWith("Team 成員"))).toBe(false);
+    expect(usage.windows.some((w) => w.name.startsWith("Team member"))).toBe(false);
   });
 
   it("實機情境 B：成員在 team_memberships 內但 max_budget 為 null，團隊無預設上限 → 不顯示成員層", async () => {
@@ -501,7 +506,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
     mockLiteLLM({ "/key/info": keyInfo, "/team/info": fx("test-team-info.json") });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name.startsWith("Team 成員"))).toBe(false);
+    expect(usage.windows.some((w) => w.name.startsWith("Team member"))).toBe(false);
   });
 
   it("【合成情境】成員在 membership 內且有上限 → 顯示成員層（實機無此案例，以 fixture 注入驗證路徑）", async () => {
@@ -520,7 +525,7 @@ describe("budget / 實機 fixture（脫敏）", () => {
     mockLiteLLM({ "/key/info": keyInfo, "/team/info": teamInfo });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const member = usage.windows.find((w) => w.name === "Team 成員 · 每月");
+    const member = usage.windows.find((w) => w.name === "Team member · Monthly");
     expect(member?.limit).toBe(50);
     expect(member?.amount).toBe(10);
   });
@@ -555,12 +560,12 @@ describe("budget / TPM 設定上限顯示列", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    const keyTpm = usage.windows.find((w) => w.name === "LiteLLM Key TPM 設定上限")!;
-    expect(keyTpm.display).toBe("1,000,000 tokens/分鐘");
+    const keyTpm = usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")!;
+    expect(keyTpm.display).toBe("1,000,000 tokens/min");
     expect(keyTpm.aside).toBe(true);
 
-    const teamTpm = usage.windows.find((w) => w.name === "LiteLLM Team TPM 設定上限")!;
-    expect(teamTpm.display).toBe("2,500,000 tokens/分鐘");
+    const teamTpm = usage.windows.find((w) => w.name === "LiteLLM Team TPM limit")!;
+    expect(teamTpm.display).toBe("2,500,000 tokens/min");
     expect(teamTpm.aside).toBe(true);
   });
 
@@ -569,7 +574,7 @@ describe("budget / TPM 設定上限顯示列", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    for (const name of ["LiteLLM Key TPM 設定上限", "LiteLLM Team TPM 設定上限"]) {
+    for (const name of ["LiteLLM Key TPM limit", "LiteLLM Team TPM limit"]) {
       const row = usage.windows.find((w) => w.name === name)!;
       expect(row.amount).toBeUndefined();
       expect(row.limit).toBeUndefined();
@@ -597,9 +602,9 @@ describe("budget / TPM 設定上限顯示列", () => {
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
 
-    expect(usage.windows.find((w) => w.name === "LiteLLM Key TPM 設定上限")?.display).toBe("500,000 tokens/分鐘");
-    expect(usage.windows.some((w) => w.name === "LiteLLM Team TPM 設定上限")).toBe(false);
-    expect(usage.windows.find((w) => w.name === "Team（讀取失敗）")).toBeDefined();
+    expect(usage.windows.find((w) => w.name === "LiteLLM Key TPM limit")?.display).toBe("500,000 tokens/min");
+    expect(usage.windows.some((w) => w.name === "LiteLLM Team TPM limit")).toBe(false);
+    expect(usage.windows.find((w) => w.name === "Team (read failed)")).toBeDefined();
   });
 
   it("TPM 設定不影響美元 budget：剩餘額度、排序與其他視窗與沒有 TPM 時完全相同", async () => {
@@ -611,24 +616,24 @@ describe("budget / TPM 設定上限顯示列", () => {
 
     const budgetWindows = withTpm.windows.filter((w) => !w.name.includes("TPM"));
     expect(withTpm.balance).toBe(without.balance);
-    expect(withTpm.balance).toBe("$61.92（Key · 每週）");
+    expect(withTpm.balance).toBe("$61.92 (Key · Weekly)");
     expect(budgetWindows).toEqual(without.windows);
-    expect(withTpm.windows[0].name).toBe("Key · 每週");
+    expect(withTpm.windows[0].name).toBe("Key · Weekly");
   });
 });
 
 describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", () => {
-  it("缺少 spend 時用量未取得，不以 0 計：上限以 limit 為上界並標示「最多」", async () => {
+  it("缺少 spend 時用量未取得，不以 0 計：上限以 limit 為上界並標示 up to", async () => {
     mockLiteLLM({
       "/key/info": { info: { max_budget: 100, budget_duration: "7d", user_id: "u", team_id: null } },
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const key = usage.windows.find((w) => w.name === "Key · 每週")!;
+    const key = usage.windows.find((w) => w.name === "Key · Weekly")!;
     expect(key.limit).toBe(100);
     expect(key.amount).toBeUndefined();
     expect(key.used).toBeUndefined();
-    expect(usage.balance).toBe("最多 $100.00（Key · 每週，用量未取得）");
+    expect(usage.balance).toBe("up to $100.00 (Key · Weekly, usage unavailable)");
   });
 
   it("明確的 0 花費仍是有效用量：顯示 0%，剩餘額度為完整上限", async () => {
@@ -637,10 +642,10 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const key = usage.windows.find((w) => w.name === "Key · 每週")!;
+    const key = usage.windows.find((w) => w.name === "Key · Weekly")!;
     expect(key.amount).toBe(0);
     expect(key.used).toBe(0);
-    expect(usage.balance).toBe("$100.00（Key · 每週）");
+    expect(usage.balance).toBe("$100.00 (Key · Weekly)");
   });
 
   it("花費格式錯誤（字串）的使用者層讀取失敗：列出讀取失敗且剩餘額度不宣稱為已知", async () => {
@@ -650,9 +655,9 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name === "User（讀取失敗）")).toBe(true);
-    expect(usage.windows.some((w) => w.name === "User · 每月")).toBe(false);
-    expect(usage.balance).toBe("剩餘額度未知（部分預算讀取失敗）");
+    expect(usage.windows.some((w) => w.name === "User (read failed)")).toBe(true);
+    expect(usage.windows.some((w) => w.name === "User · Monthly")).toBe(false);
+    expect(usage.balance).toBe("Remaining budget unknown (part of the budget could not be read)");
   });
 
   it("無法解析的 duration：保留上限與標籤，但不產生 span；0d 也不產生 span", async () => {
@@ -660,17 +665,17 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
       "/key/info": { info: { spend: 10, max_budget: 100, budget_duration: "abc", user_id: "u", team_id: null } },
     });
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const key = usage.windows.find((w) => w.name === "Key · 每 abc")!;
+    const key = usage.windows.find((w) => w.name === "Key · Every abc")!;
     expect(key.limit).toBe(100);
     expect(key.span).toBeUndefined();
 
     expect(parseDurationToSeconds("0d")).toBeUndefined();
     expect(parseDurationToSeconds("1w")).toBe(604800);
     expect(parseDurationToSeconds("1mo")).toBeUndefined();
-    expect(formatPeriod("1w")).toBe("每週");
+    expect(formatPeriod("1w")).toBe("Weekly");
   });
 
-  it("budget_limits 單一條目格式錯誤：其餘有效視窗照常顯示，剩餘額度標示「最多」與部分失敗", async () => {
+  it("budget_limits 單一條目格式錯誤：其餘有效視窗照常顯示，剩餘額度標示 up to 與部分失敗", async () => {
     mockLiteLLM({
       "/key/info": {
         info: {
@@ -688,9 +693,9 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name === "Key · 每日" && w.used === 30)).toBe(true);
-    expect(usage.windows.some((w) => w.name === "Key（部分視窗讀取失敗）")).toBe(true);
-    expect(usage.balance).toBe("最多 $7.00（Key · 每日）");
+    expect(usage.windows.some((w) => w.name === "Key · Daily" && w.used === 30)).toBe(true);
+    expect(usage.windows.some((w) => w.name === "Key (partly read failed)")).toBe(true);
+    expect(usage.balance).toBe("up to $7.00 (Key · Daily)");
   });
 
   it("團隊層讀取失敗時，Key 層仍顯示；團隊與成員列為讀取失敗，剩餘額度不宣稱為已知", async () => {
@@ -703,10 +708,10 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name === "Key · 每週" && w.used === 38)).toBe(true);
-    expect(usage.windows.some((w) => w.name === "Team（讀取失敗）")).toBe(true);
-    expect(usage.windows.some((w) => w.name === "Team 成員（讀取失敗）")).toBe(true);
-    expect(usage.balance).toBe("最多 $62.00（Key · 每週）");
+    expect(usage.windows.some((w) => w.name === "Key · Weekly" && w.used === 38)).toBe(true);
+    expect(usage.windows.some((w) => w.name === "Team (read failed)")).toBe(true);
+    expect(usage.windows.some((w) => w.name === "Team member (read failed)")).toBe(true);
+    expect(usage.balance).toBe("up to $62.00 (Key · Weekly)");
   });
 
   it("成員列格式錯誤：成員層列為讀取失敗，不套用團隊預設", async () => {
@@ -719,11 +724,11 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    expect(usage.windows.some((w) => w.name === "Team 成員（讀取失敗）")).toBe(true);
-    expect(usage.windows.some((w) => w.name === "Team 成員 · 每月")).toBe(false);
+    expect(usage.windows.some((w) => w.name === "Team member (read failed)")).toBe(true);
+    expect(usage.windows.some((w) => w.name === "Team member · Monthly")).toBe(false);
   });
 
-  it("per-model 條目缺少 current_spend 顯示已用量未取得，無效 limit 則略過並標示", async () => {
+  it("per-model 條目缺少 current_spend 顯示 usage unavailable，無效 limit 則略過並標示", async () => {
     mockLiteLLM({
       "/key/info": {
         info: {
@@ -739,9 +744,59 @@ describe("budget / 驗證邊界：缺值、格式錯誤與部分讀取失敗", (
     });
 
     const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
-    const models = usage.windows.find((w) => w.name === "模型額度")!;
-    expect(models.display).toContain("claude-a $50.00 每日（已用量未取得）");
-    expect(models.display).toContain("部分模型額度格式錯誤");
+    const models = usage.windows.find((w) => w.name === "Model limits")!;
+    expect(models.display).toContain("claude-a $50.00 Daily (usage unavailable)");
+    expect(models.display).toContain("some model limits are malformed and were skipped");
     expect(models.display).not.toContain("claude-b");
+  });
+});
+
+describe("budget / 顯示字串不得含中文（Magpie 沒有 locale）", () => {
+  /** CJK 統一表意文字，涵蓋本專案原本使用的中文 */
+  const CJK = /[\u4e00-\u9fff]/;
+
+  it("每個視窗的 name 與 display、balance、error 都是英文", async () => {
+    mockLiteLLM({
+      "/key/info": {
+        info: {
+          spend: 12,
+          max_budget: 100,
+          budget_duration: "7d",
+          user_id: "member-1",
+          team_id: "t-1",
+          tpm_limit: 1000000,
+          model_max_budget_usage: { "gpt-x": { current_spend: 1, budget_limit: 9, time_period: "1d" } },
+        },
+      },
+      "/user/info": { user_info: { spend: 3, max_budget: 500, budget_duration: "30d" } },
+      "/team/info": {
+        team_info: { spend: 20, max_budget: 2000, budget_duration: "30d", tpm_limit: 2500000 },
+        team_memberships: [
+          { user_id: "member-1", spend: 1, litellm_budget_table: { max_budget: 50, budget_duration: "7d" } },
+        ],
+      },
+    });
+
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const texts = [usage.balance, ...usage.windows.flatMap((w) => [w.name, w.display])].filter(
+      (text): text is string => typeof text === "string",
+    );
+
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) expect(text).not.toMatch(CJK);
+  });
+
+  it("讀取失敗與用量未取得的情境也是英文", async () => {
+    mockLiteLLM({
+      "/key/info": { info: { spend: 1, max_budget: 10, budget_duration: "1h", user_id: "member-1", team_id: "t-1" } },
+      "/user/info": { user_info: { spend: "12" } },
+      "/team/info": httpError(500),
+    });
+
+    const usage = await queryLiteLLMBudget("http://localhost:4000", "k");
+    const texts = [usage.balance, ...usage.windows.flatMap((w) => [w.name, w.display])].filter(
+      (text): text is string => typeof text === "string",
+    );
+    for (const text of texts) expect(text).not.toMatch(CJK);
   });
 });
