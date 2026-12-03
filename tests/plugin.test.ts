@@ -7,17 +7,26 @@ import { LitellmPlugin, PROVIDER_ID } from "../src/index.js";
 import { ModelProtocolPackage } from "../src/types.js";
 
 describe("LitellmPlugin / config", () => {
-  it("宣告預設 Provider 與 fallback 模型", async () => {
+  it("宣告 Provider 但不宣告任何預設模型：未登入時就是 0 個模型", async () => {
     const plugin = await LitellmPlugin();
     const configObj: any = {};
     await plugin.config(configObj);
 
-    expect(configObj.provider[PROVIDER_ID]).toBeDefined();
-    expect(configObj.provider[PROVIDER_ID].name).toBe("LiteLLM");
-    expect(configObj.provider[PROVIDER_ID].decide).toBe(true);
-    expect(configObj.provider[PROVIDER_ID].models["claude-3-7-sonnet"].provider.npm).toBe(
-      ModelProtocolPackage.ANTHROPIC,
-    );
+    const declared = configObj.provider[PROVIDER_ID];
+    expect(declared.name).toBe("LiteLLM");
+    expect(declared.decide).toBe(true);
+    expect(declared.npm).toBe(ModelProtocolPackage.OPENAI_COMPATIBLE);
+    // 預設模型在使用者的 proxy 上不一定存在，每一道發往它們的請求都會失敗
+    expect(declared.models).toBeUndefined();
+  });
+
+  it("已存在使用者設定時不覆寫", async () => {
+    const plugin = await LitellmPlugin();
+    const mine = { name: "My LiteLLM", models: { "acme-coder": { id: "acme-coder", name: "acme-coder" } } };
+    const configObj: any = { provider: { [PROVIDER_ID]: mine } };
+    await plugin.config(configObj);
+
+    expect(configObj.provider[PROVIDER_ID]).toBe(mine);
   });
 });
 
@@ -80,6 +89,39 @@ describe("LitellmPlugin / loader fetch", () => {
       expect(res.headers.get("X-Magpie-Sign-In")).toBe("kept");
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("LitellmPlugin / provider.models 拒絕失效的 key", () => {
+  it("/model/info 回 401 時丟出 signIn expired 的錯誤，不退回預設模型", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () =>
+        new Response(
+          JSON.stringify({
+            error: { message: "Authentication Error, Invalid API key provided.", type: "token_not_found_in_db" },
+          }),
+          { status: 401 },
+        ),
+    });
+    try {
+      const plugin = await LitellmPlugin();
+      const call = plugin.provider.models(
+        { models: {} },
+        {
+          auth: {
+            type: "api",
+            key: "fake-test-api-key-not-a-secret",
+            metadata: { baseURL: `http://127.0.0.1:${server.port}` },
+          },
+        },
+      );
+
+      await expect(call).rejects.toMatchObject({ signIn: "expired" });
+    } finally {
+      server.stop(true);
     }
   });
 });

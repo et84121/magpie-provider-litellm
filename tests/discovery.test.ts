@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { type DiscoveredModel, discoverModels } from "../src/discovery.js";
+import { type DiscoveredModel, discoverModels, DiscoverySignInError } from "../src/discovery.js";
 import type { ModelsDevCatalog } from "../src/limits.js";
 import { resolveReasoning } from "../src/protocol.js";
 import { ModelProtocolPackage } from "../src/types.js";
@@ -106,6 +106,66 @@ describe("discovery / 端點階梯與失敗", () => {
     const base = `http://127.0.0.1:${dead.port}`;
     dead.stop(true);
     expect(await discover(base)).toBeUndefined();
+  });
+
+  it("/model/info 回 401 且內文確認 key 失效時拋出 signIn expired，不降級到 /v1/models", async () => {
+    // 降級會讓一把錯誤的 key 拿到 /v1/models 的清單，看起來像登入成功
+    const gw = fakeGateway({
+      "/model/info": () =>
+        json(
+          { error: { message: "Authentication Error, Invalid API key provided.", type: "token_not_found_in_db" } },
+          401,
+        ),
+      "/v1/models": () => json({ data: [{ id: "不應被使用" }] }),
+    });
+    const error = await discover(gw.base).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DiscoverySignInError);
+    expect(error.signIn).toBe("expired");
+    expect(gw.seen.map((s) => s.path)).toEqual(["/model/info"]);
+  });
+
+  it("/v1/models 回 401 且內文確認 key 失效時也拋出 signIn expired", async () => {
+    // 兩個探索端點走同一套 key 驗證，只擋其中一階會留下同一個洞
+    const gw = fakeGateway({
+      "/model/info": () => json({ error: "not found" }, 404),
+      "/v1/models": () => json({ error: { message: "Expired key", type: "expired_key" } }, 401),
+    });
+    const error = await discover(gw.base).catch((e) => e);
+
+    expect(error).toBeInstanceOf(DiscoverySignInError);
+    expect(error.signIn).toBe("expired");
+  });
+
+  it("401 內文無法判定（反向代理擋下根路徑或 auth_error 兜底）時不標 expired，照舊降級", async () => {
+    // 這裡標 expired 會把健康帳號卡在需重新登入：Magpie 對同一把 key 不會再問清單
+    const sso = fakeGateway({
+      "/model/info": () => new Response("Unauthorized", { status: 401 }),
+      "/v1/models": () => json({ data: [{ id: "gpt-x" }] }),
+    });
+    expect(Object.keys((await discover(sso.base))!)).toEqual(["gpt-x"]);
+
+    const generic = fakeGateway({
+      "/model/info": () => json({ error: { message: "Authentication Error, something odd", type: "auth_error" } }, 401),
+      "/v1/models": () => json({ data: [{ id: "gpt-y" }] }),
+    });
+    expect(Object.keys((await discover(generic.base))!)).toEqual(["gpt-y"]);
+  });
+
+  it("401 內文說是模型不提供時不標 expired", async () => {
+    const gw = fakeGateway({
+      "/model/info": () => json({ error: { message: "model gpt-x is not available" } }, 401),
+      "/v1/models": () => json({ data: [{ id: "gpt-z" }] }),
+    });
+    expect(Object.keys((await discover(gw.base))!)).toEqual(["gpt-z"]);
+  });
+
+  it("401 以外的非 2xx（403）仍照舊降級，不判定 key 失效", async () => {
+    const gw = fakeGateway({
+      "/model/info": () => json({ error: "forbidden" }, 403),
+      "/v1/models": () => json({ data: [{ id: "gpt-x" }] }),
+    });
+    expect(Object.keys((await discover(gw.base))!)).toEqual(["gpt-x"]);
   });
 
   it("/model/info 權威空清單（data: []）回傳空物件，不降級到 /v1/models", async () => {

@@ -58,7 +58,8 @@ async function withSignInState(res: Response): Promise<Response> {
  */
 export const LitellmPlugin = async () => ({
   /**
-   * 宣告 Provider 基礎屬性與靜態預設模型
+   * 宣告 Provider 基礎屬性。不宣告任何預設模型：模型一律來自探索，未登入或探索尚未成功時就是 0 個模型。
+   * 預設模型不一定存在於使用者的 proxy，發往不存在的模型只會失敗。
    */
   config: async (cfg: any) => {
     cfg.provider ??= {};
@@ -68,27 +69,6 @@ export const LitellmPlugin = async () => ({
       api: "http://127.0.0.1:4000/v1",
       // Magpie 只在供應商啟用決策 API 時採用模型的 decides 標記。
       decide: true,
-      models: {
-        "claude-3-7-sonnet": {
-          name: "Claude 3.7 Sonnet (Native Messages)",
-          provider: { npm: ModelProtocolPackage.ANTHROPIC, api: "http://127.0.0.1:4000/v1" },
-          limit: { context: 200000, output: 64000 },
-          tool_call: true,
-          reasoning: true,
-        },
-        "gpt-4o": {
-          name: "GPT-4o (OpenAI Responses)",
-          provider: { npm: ModelProtocolPackage.OPENAI_RESPONSES, api: "http://127.0.0.1:4000/v1" },
-          limit: { context: 128000, output: 4096 },
-          tool_call: true,
-        },
-        "deepseek-chat": {
-          name: "DeepSeek Chat (Chat Completions)",
-          provider: { npm: ModelProtocolPackage.OPENAI_COMPATIBLE, api: "http://127.0.0.1:4000/v1" },
-          limit: { context: 128000, output: 8192 },
-          tool_call: true,
-        },
-      },
     };
   },
 
@@ -181,6 +161,7 @@ export const LitellmPlugin = async () => ({
       if (!auth?.key) return provider.models;
 
       const { baseURL, apiKey } = resolveConnection(auth);
+      // 401 且確認 key 失效時 discoverModels 丟出 signIn: "expired"，讓 Magpie 標記帳號需重新登入（清單沿用既有）
       const discovered = await discoverModels({
         rootUrl: getManagementBase(baseURL),
         apiBase: getApiBase(baseURL),
