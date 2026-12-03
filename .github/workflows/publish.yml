@@ -74,7 +74,7 @@ jobs:
           if [ -n "$NPM_TOKEN" ]; then
             echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" >> "$HOME/.npmrc"
           fi
-          npm publish dist/*.tgz --provenance --access public
+          npm publish ./dist/*.tgz --provenance --access public
 
       - uses: actions/upload-artifact@v4
         with:
